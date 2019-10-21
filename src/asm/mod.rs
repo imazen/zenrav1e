@@ -10,4 +10,7 @@
 #[cfg(nasm_x86_64)]
 pub mod x86;
 
+#[cfg(asm_neon)]
+pub mod aarch64;
+
 pub mod tables;
