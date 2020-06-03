@@ -43,11 +43,17 @@ use crate::error::*;
 use crate::stats::*;
 use rav1e::prelude::*;
 
-use crate::decoder::{Decoder, VideoDetails};
+use crate::decoder::{Decoder, FrameBuilder, VideoDetails};
 use crate::muxer::*;
 use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::sync::Arc;
+
+impl<T: Pixel> FrameBuilder<T> for Context<T> {
+  fn new_frame(&self) -> Frame<T> {
+    Context::new_frame(self)
+  }
+}
 
 struct Source<D: Decoder> {
   limit: usize,
