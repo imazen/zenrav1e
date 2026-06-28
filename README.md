@@ -1,37 +1,28 @@
-# zenrav1e [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenrav1e/ci.yml?branch=master&style=flat-square)](https://github.com/imazen/zenrav1e/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenrav1e?style=flat-square)](https://crates.io/crates/zenrav1e) [![lib.rs](https://img.shields.io/badge/lib.rs-zenrav1e-orange?style=flat-square)](https://lib.rs/crates/zenrav1e) [![docs.rs](https://img.shields.io/docsrs/zenrav1e?style=flat-square)](https://docs.rs/zenrav1e) [![license](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-blue?style=flat-square)](https://github.com/imazen/zenrav1e#license)
+# zenrav1e [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenrav1e/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenrav1e/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenrav1e?style=flat-square)](https://crates.io/crates/zenrav1e) [![lib.rs](https://img.shields.io/crates/v/zenrav1e?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zenrav1e) [![docs.rs](https://img.shields.io/docsrs/zenrav1e?style=flat-square)](https://docs.rs/zenrav1e) [![MSRV](https://img.shields.io/badge/MSRV-1.89-blue?style=flat-square)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field) [![license](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-blue?style=flat-square)](#license)
 
-AV1 encoder optimized for still and animated AVIF images. Fork of [rav1e](https://github.com/xiph/rav1e) by Imazen.
+zenrav1e is an AV1 encoder tuned for still and animated AVIF images — an Imazen
+fork of [rav1e](https://github.com/xiph/rav1e) that adds frequency-dependent
+quantization matrices (~10% BD-rate), recursive filter-intra prediction, opt-in
+trellis RDOQ, and a mathematically-lossless mode, all additive on top of the
+battle-tested upstream encoder. The library default is **pure Rust and
+toolchain-free** (no NASM/C needed); the x86_64 SIMD assembly is one feature
+flag away. Rust 2024 edition, dual-licensed AGPL-3.0 / commercial.
 
-## Fork of rav1e
+## Quick start
 
-All changes are additive on top of upstream rav1e.
-
-### Encoding features
-
-- **Quantization matrices** — frequency-dependent quantization weights, ~10% BD-rate improvement
-- **Filter intra prediction** — 5 recursive filter modes, auto-enabled at speed <= 6
-- **Trellis quantization** (experimental, disabled by default — marginal gains at +34% encode time)
-- **Variance adaptive quantization (VAQ)** (experimental, disabled by default)
-- **Tune::StillImage mode** — tuning preset for photographic content
-- **Lossless mode** — mathematically lossless encoding via `quantizer: 0`
-- **Cooperative cancellation** — `enough::Stop` support behind the `stop` feature
-
-### Modernization
-
-- Rust 2024 edition (MSRV 1.89)
-- `safe_unaligned_simd` for safe SIMD load/store in entropy coding
-
-All upstream rav1e video encoding capabilities are preserved.
-
-## Usage
-
-zenrav1e is a library. If you want to encode AVIF images, use [ravif](https://lib.rs/crates/ravif) or [zenavif](https://github.com/imazen/zenavif), which wrap zenrav1e with a higher-level API — they handle RGB→YCbCr conversion and AVIF muxing for you. Reach for the raw API below only if you need direct control.
+zenrav1e is a library that emits a raw AV1 bitstream. If you just want to write
+AVIF image files, reach for [ravif](https://lib.rs/crates/ravif) or
+[zenavif](https://github.com/imazen/zenavif) — they wrap zenrav1e with a
+higher-level API that does the RGB→YCbCr conversion and AVIF/HEIF muxing for
+you. Use the raw API below only when you need direct control over the encoder.
 
 ```toml
 [dependencies]
-zenrav1e = { version = "0.1.4", default-features = false, features = ["threading"] }
-# Drop `default-features = false` (or add the `asm` feature) to enable the
-# x86_64 assembly kernels — that path additionally requires NASM at build time.
+# Pure-Rust default (no NASM/C toolchain). The default feature is `threading`.
+zenrav1e = "0.2.0"
+
+# For the x86_64 SIMD assembly kernels (needs NASM 2.14+ at build time):
+# zenrav1e = { version = "0.2.0", features = ["asm"] }
 ```
 
 > **Input is planar YCbCr, not RGB.** rav1e (like AV1 itself) encodes
@@ -107,7 +98,7 @@ fn encode_still(
 (default `100`). **Lower means higher quality and larger output; higher means
 smaller and lower quality** — the opposite direction from a "quality %" dial.
 `quantizer = 0` is the special mathematically-lossless mode (see the lossless
-feature above); `255` is the most aggressive. For perceptual quality targeting,
+feature below); `255` is the most aggressive. For perceptual quality targeting,
 the `ravif`/`zenavif` layers map a friendlier quality scale onto this q-index.
 
 ### Cooperative cancellation
@@ -141,44 +132,82 @@ ctx.set_stop(Arc::new(zenrav1e::Unstoppable));
 so you can name them without a direct dependency; the concrete `Stopper` token
 lives in the companion `almost-enough` crate.
 
+## Fork of rav1e
+
+All changes are additive on top of upstream rav1e — every upstream video
+encoding capability is preserved.
+
+### Still-image encoding features
+
+- **Quantization matrices** (`enable_qm`) — frequency-dependent quantization
+  weights; ~10% BD-rate improvement on photographic stills. Off by default,
+  recommended on.
+- **Filter-intra prediction** — 5 recursive filter modes, auto-enabled at
+  speed ≤ 6.
+- **`Tune::StillImage`** — a tuning preset for photographic content (perceptual
+  distortion with activity masking).
+- **Lossless mode** — mathematically lossless encoding via `quantizer = 0`.
+- **Trellis RDOQ** (`enable_trellis`, opt-in) — multi-level Viterbi coefficient
+  optimization; −0.94% mean BD-rate(Y) on a 38-image photo corpus
+  (regression-free across photo classes) at ~+72% encode time. Off by default
+  because it mainly helps photographic content.
+- **Variance-adaptive quantization** (`enable_vaq`, `vaq_strength`) and
+  **segment boost** (`seg_boost`) — experimental knobs, off by default (see the
+  benchmarks for why they didn't make the default config).
+- **Cooperative cancellation** — `enough::Stop` support behind the `stop` feature.
+
+### Modernization
+
+- Rust 2024 edition (MSRV 1.89).
+- **Pure-Rust, toolchain-free default.** The default feature set is `threading`
+  only; `asm` (NASM SIMD), `scenechange`, and `signal_support` moved to the
+  `binaries` feature, so library consumers need no C/NASM toolchain by default.
+- `safe_unaligned_simd` for safe SIMD load/store in entropy coding (under `asm`).
+
 ## Building
 
 ```bash
-# Pure Rust (no asm) — primary development target
-cargo check --no-default-features --features threading
-cargo test --no-default-features --features threading
+# Pure Rust (no asm) — the default; primary development target
+cargo check
+cargo test
 
-# With x86_64 asm (requires nasm)
-cargo check --features threading
+# With x86_64 asm SIMD kernels (requires NASM 2.14.02+)
+cargo check --features asm
 ```
 
-Requires Rust 1.89+. The `asm` feature needs [NASM](https://nasm.us/) 2.14.02+ on x86_64.
+Requires Rust 1.89+. The `asm` feature needs [NASM](https://nasm.us/) 2.14.02+
+on x86_64.
 
-## Image tech I maintain
+<!-- crates.io:skip-start -->
+## Benchmarks
 
-| | |
-|:--|:--|
-| State of the art codecs* | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] ([rav1d-safe] · **zenrav1e** · [zenavif-parse] · [zenavif-serialize]) · [zenjxl] ([jxl-encoder] · [zenjxl-decoder]) · [zentiff] · [zenbitmaps] · [heic] · [zenraw] · [zenpdf] · [ultrahdr] · [mozjpeg-rs] · [webpx] |
-| Compression | [zenflate] · [zenzop] |
-| Processing | [zenresize] · [zenfilters] · [zenquant] · [zenblend] |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [resamplescope-rs] · [codec-eval] · [codec-corpus] |
-| Pixel types & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
-| Pipeline | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] |
-| ImageResizer | [ImageResizer] (C#) — 24M+ NuGet downloads across all packages |
-| [Imageflow][] | Image optimization engine (Rust) — [.NET][imageflow-dotnet] · [node][imageflow-node] · [go][imageflow-go] — 9M+ NuGet downloads across all packages |
-| [Imageflow Server][] | [The fast, safe image server](https://www.imazen.io/) (Rust+C#) — 552K+ NuGet downloads, deployed by Fortune 500s and major brands |
+BD-rate is measured against upstream rav1e with SSIMULACRA2 (negative = better
+compression at equal quality). Headline measured results:
 
-<sub>* as of 2026</sub>
+| Configuration | BD-rate vs upstream | Encode time | Corpus |
+|---|--:|--:|---|
+| `enable_qm` (default-recommended) | **−10.1%** mean | ~1× | 63 images, speed 6 |
+| `enable_qm` + forced `rdo_tx_decision` | −10.3% mean | ~3× | 63 images, speed 6 |
+| `enable_trellis` (opt-in) | −0.94% mean (Y) | ~+72% | 38 photos, speed 4 |
 
-### General Rust awesomeness
+Quantization matrices are the big, cheap win and the recommended default-on
+feature. Trellis RDOQ is opt-in because it mainly helps photographic content (it
+can mildly regress born-digital figures and line-art). Several other knobs
+(VAQ, `Tune::StillImage`, variance boost, segment boost, bottom-up partition
+search) were measured and **left off** because they shift the operating point
+or regress without improving compression efficiency.
 
-[archmage] · [magetypes] · [enough] · [whereat] · [zenbench] · [cargo-copter]
-
-[And other projects](https://www.imazen.io/open-source) · [GitHub @imazen](https://github.com/imazen) · [GitHub @lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith) · [NuGet](https://www.nuget.org/profiles/imazen) (over 30 million downloads / 87 packages)
+Full methodology, per-image data, and the negative results are in
+[`benchmarks/`](https://github.com/imazen/zenrav1e/tree/master/benchmarks)
+(see [`benchmarks/README.md`](https://github.com/imazen/zenrav1e/blob/master/benchmarks/README.md)).
+Kernel-level microbenchmarks live in [`benches/`](https://github.com/imazen/zenrav1e/tree/master/benches)
+(`cargo bench --features bench`).
+<!-- crates.io:skip-end -->
 
 ## License
 
-Dual-licensed: [AGPL-3.0](LICENSE-AGPL3) or [commercial](LICENSE-COMMERCIAL).
+Dual-licensed: [AGPL-3.0](https://github.com/imazen/zenrav1e/blob/master/LICENSE-AGPL3)
+or [commercial](https://github.com/imazen/zenrav1e/blob/master/LICENSE-COMMERCIAL).
 
 I've maintained and developed open-source image server software — and the 40+
 library ecosystem it depends on — full-time since 2011. Fifteen years of
@@ -199,16 +228,40 @@ Support sustainable and secure software; swap patch tuesday for patch leap-year.
   [Pricing & 60-day free trial →](https://www.imazen.io/pricing)
 - **AGPL v3** — Free and open. Share your source if you distribute.
 
-See [LICENSE-COMMERCIAL](LICENSE-COMMERCIAL) for details.
+See [LICENSE-COMMERCIAL](https://github.com/imazen/zenrav1e/blob/master/LICENSE-COMMERCIAL) for details.
 
-Upstream code from [xiph/rav1e](https://github.com/xiph/rav1e) is licensed under BSD-2-Clause.
-Our additions and improvements are dual-licensed (AGPL-3.0 or commercial) as above.
+Upstream code from [xiph/rav1e](https://github.com/xiph/rav1e) is licensed under
+BSD-2-Clause, with the Alliance for Open Media Patent License 1.0 (see
+[PATENTS](https://github.com/imazen/zenrav1e/blob/master/PATENTS)). Our additions
+and improvements are dual-licensed (AGPL-3.0 or commercial) as above.
 
-### Upstream Contribution
+### Upstream contribution
 
 We are willing to release our improvements under the original BSD-2-Clause
 license if upstream takes over maintenance of those improvements. We'd rather
 contribute back than maintain a parallel codebase. Open an issue or reach out.
+
+## Image tech I maintain
+
+| | |
+|:--|:--|
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] |
+| Codec internals | [zenjxl-decoder] · [jxl-encoder] · **zenrav1e** · [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] |
+| Compression | [zenflate] · [zenzop] · [zenzstd] |
+| Processing | [zenresize] · [zenquant] · [zenblend] · [zenfilters] · [zensally] · [zentone] |
+| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
+| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
+| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
+| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] |
+| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
+
+<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
+
+### General Rust awesomeness
+
+[zenbench] · [archmage] · [magetypes] · [enough] · [whereat] · [cargo-copter]
+
+[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -216,28 +269,28 @@ contribute back than maintain a parallel codebase. Open an issue or reach out.
 [zengif]: https://github.com/imazen/zengif
 [zenavif]: https://github.com/imazen/zenavif
 [zenjxl]: https://github.com/imazen/zenjxl
-[zentiff]: https://github.com/imazen/zentiff
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
-[heic]: https://github.com/imazen/heic-decoder-rs
-[zenraw]: https://github.com/imazen/zenraw
+[heic]: https://github.com/imazen/heic
+[zentiff]: https://github.com/imazen/zentiff
 [zenpdf]: https://github.com/imazen/zenpdf
+[zensvg]: https://github.com/imazen/zenextras
+[zenjp2]: https://github.com/imazen/zenextras
+[zenraw]: https://github.com/imazen/zenraw
 [ultrahdr]: https://github.com/imazen/ultrahdr
-[jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
+[jxl-encoder]: https://github.com/imazen/jxl-encoder
 [rav1d-safe]: https://github.com/imazen/rav1d-safe
-[mozjpeg-rs]: https://github.com/imazen/mozjpeg-rs
 [zenavif-parse]: https://github.com/imazen/zenavif-parse
 [zenavif-serialize]: https://github.com/imazen/zenavif-serialize
-[webpx]: https://github.com/imazen/webpx
 [zenflate]: https://github.com/imazen/zenflate
 [zenzop]: https://github.com/imazen/zenzop
+[zenzstd]: https://github.com/imazen/zenzstd
 [zenresize]: https://github.com/imazen/zenresize
-[zenfilters]: https://github.com/imazen/zenfilters
 [zenquant]: https://github.com/imazen/zenquant
 [zenblend]: https://github.com/imazen/zenblend
-[zensim]: https://github.com/imazen/zensim
-[fast-ssim2]: https://github.com/imazen/fast-ssim2
-[butteraugli]: https://github.com/imazen/butteraugli
+[zenfilters]: https://github.com/imazen/zenfilters
+[zensally]: https://github.com/imazen/zensally
+[zentone]: https://github.com/imazen/zentone
 [zenpixels]: https://github.com/imazen/zenpixels
 [zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
@@ -247,18 +300,25 @@ contribute back than maintain a parallel codebase. Open an issue or reach out.
 [zencodecs]: https://github.com/imazen/zencodecs
 [zenlayout]: https://github.com/imazen/zenlayout
 [zennode]: https://github.com/imazen/zennode
-[Imageflow]: https://github.com/imazen/imageflow
-[Imageflow Server]: https://github.com/imazen/imageflow-server
-[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
-[imageflow-node]: https://github.com/imazen/imageflow-node
-[imageflow-go]: https://github.com/imazen/imageflow-go
-[ImageResizer]: https://github.com/imazen/resizer
+[zenwasm]: https://github.com/imazen/zenwasm
+[zentract]: https://github.com/imazen/zentract
+[zensim]: https://github.com/imazen/zensim
+[fast-ssim2]: https://github.com/imazen/fast-ssim2
+[butteraugli]: https://github.com/imazen/butteraugli
+[zenmetrics]: https://github.com/imazen/zenmetrics
+[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
+[zenanalyze]: https://github.com/imazen/zenanalyze
+[zenpredict]: https://github.com/imazen/zenanalyze
+[zenpicker]: https://github.com/imazen/zenanalyze
+[zenbench]: https://github.com/imazen/zenbench
 [archmage]: https://github.com/imazen/archmage
 [magetypes]: https://github.com/imazen/archmage
 [enough]: https://github.com/imazen/enough
 [whereat]: https://github.com/lilith/whereat
-[zenbench]: https://github.com/imazen/zenbench
 [cargo-copter]: https://github.com/imazen/cargo-copter
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
-[codec-eval]: https://github.com/imazen/codec-eval
-[codec-corpus]: https://github.com/imazen/codec-corpus
+[Imageflow]: https://github.com/imazen/imageflow
+[Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
+[ImageResizer]: https://github.com/imazen/resizer
+[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
+[imageflow-node]: https://github.com/imazen/imageflow-node
+[imageflow-go]: https://github.com/imazen/imageflow-go
