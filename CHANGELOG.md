@@ -12,7 +12,7 @@
 
 
 ### Changed
-- **Third-party lockfile refreshed within the existing requirements** (`e881365`).
+- **Third-party lockfile refreshed within the existing requirements** (`c3f7227`).
   `Cargo.lock` only — no manifest requirement moved, so every version stays
   inside the range the manifests already declare. 70 packages advanced, notably
   `libc` 0.2.186 → 0.2.189, `cc` 1.2.64 → 1.4.4, `zerocopy` 0.8.52 → 0.8.56,
@@ -110,7 +110,7 @@ none was taken as part of a routine dependency refresh:
   sites and no `with_settings`, so every one of them picks up the new
   `Settings::default()`. Full record, including the widest leg (141 corpus
   streams under three decoders) and the positive control:
-  `benchmarks/strict_decoder_corpus_2026-08-29.md` (831e04b2).
+  `benchmarks/strict_decoder_corpus_2026-08-29.md` (a0e727ce).
   - **`Decoder::new()` is now `Strictness::Strict`** (rav1d-safe `2e0f7e8`):
     the AV1 §6.10.8 `segment_id` bound plus dav1d's `strict_std_compliance`
     checks are errors instead of concealment. **It rejected nothing we
@@ -248,7 +248,7 @@ none was taken as part of a routine dependency refresh:
   (speed ≥ 2, 4-way threshold BLOCK_8X8) never reach these sizes, so their
   bytes are unchanged; `partition_range (4,64)` + threshold 64 encodes gain
   the real 64-dim transforms. **Measured** (`benchmarks/sliver64_rd_2026-08-28.md`,
-  47 corpus cells × 9 quantizers against a build of `e4883037^`): the real
+  47 corpus cells × 9 quantizers against a build of `e4eb08fd^`): the real
   transforms are worth **−0.076 % BD-rate(Y)** (−0.084 % over the 43 cells
   that place a sliver block; best −0.83 %, worst +0.39 %; −0.034 % coded
   bytes at matched q) and are 1.4 % *faster* in a controlled serial A/B
@@ -417,7 +417,7 @@ none was taken as part of a routine dependency refresh:
   (default `true`, meaningful only with `intrabc`) + `--intrabc-hash`;
   hash-off is byte-identical to pre-chunk-B builds (81/81 gate cells:
   default + `--palette always/auto --intrabc` across 3 images x s{2,6,8}
-  x q{60,140,220} vs 0d392334), including the diamond's incidental
+  x q{60,140,220} vs 00aae039), including the diamond's incidental
   second-candidate updates (the SAD-0 diamond skip is hash-gated).
   In-repo: `tests/intrabc_roundtrip.rs` gains the long-range-repeat
   liveness test (both samplings) and the existing armed roundtrips run
@@ -438,14 +438,14 @@ none was taken as part of a routine dependency refresh:
   quantizer{60,140} still-picture).
 
 - **Pruned top-down partition candidate walk** (default-off; zenavif
-  FAST_TIER_PARITY_PLAN P1 lever 1, 725f5f71):
+  FAST_TIER_PARITY_PLAN P1 lever 1, 9ba99f80):
   `PartitionSpeedSettings.topdown_prune: Option<TopdownPartitionPrune>`
   re-orders the top-down partition RDO walk NONE-first (the per-child early
   exit then abandons SPLIT/rect/4-way trials against the NONE incumbent) and
   adds four opt-in gates — `none_breakout` (skip everything at a skip-coded
   NONE below τ·λ·pels; libaom `partition_search_breakout` analog),
   `rect_margin`/`four_way_margin` (skip non-square candidates on clear
-  NONE dominance over the SPLIT-trial estimate — one-sided since 767c8ff5:
+  NONE dominance over the SPLIT-trial estimate — one-sided since 082d82e1:
   the original symmetric closeness band forfeited 74% of the rect/4-way
   liveness win on SPLIT-dominant razor-edge content, measured P1PART wave
   1), `homogeneity_gate` (4×4 log-variance deviation port of libaom
@@ -498,7 +498,7 @@ none was taken as part of a routine dependency refresh:
 
 ### Added
 - **`FrameHints` — external per-superblock AC-quantizer-scale input**
-  (c4047cec): `FrameParameters.frame_hints` carries an optional
+  (60de4eb7): `FrameParameters.frame_hints` carries an optional
   `FrameHints { sb_q_scale: Option<Box<[f32]>> }` per frame (keyframe /
   intra-only scoped); the per-SB scale composes onto any tune-driven map
   (Variance Boost) and is coded through the real per-SB `delta_q` syntax
@@ -507,7 +507,7 @@ none was taken as part of a routine dependency refresh:
   second pass (zenavif `docs/DIFFMAP_TWO_PASS.md`). Absent, all-neutral,
   or grid-mismatched maps are byte-identical to a plain encode
   (api::test contract).
-- **Chroma (UV) palette search** (a3b72033): the previously-"off"-coded UV
+- **Chroma (UV) palette search** (2ce6f84a): the previously-"off"-coded UV
   palette flag now carries a real joint (U,V) palette — libaom
   `av1_rd_pick_palette_intra_sbuv` 2-D k-means candidates plus a
   dominant-pairs family (2-D analogue of the luma top-colors family;
@@ -551,7 +551,7 @@ none was taken as part of a routine dependency refresh:
 
 ### Fixed
 - **CDF undo-log cross-field overspill (latent bitstream-desync class)**
-  (e86235b5): the RDO CDF undo log captured/restored fixed 16-word
+  (9959b2a7): the RDO CDF undo log captured/restored fixed 16-word
   snapshots regardless of the CDF's real length, and its small/large
   partitions rolled back sequentially rather than globally LIFO — an
   8-wide `palette_y_color_index_cdf[6][4]` update snapshot spilled over
@@ -580,14 +580,14 @@ none was taken as part of a routine dependency refresh:
   raw md5 agreement; regression gate `tests/sliver_chroma_roundtrip.rs`
   fails pre-fix (rav1d-safe `InvalidData`) and is liveness-checked.
   Master-only: crates.io 0.1.4 predates the topdown 4-way types.
-- **Intra 64x64-parent 4-way slivers now require TX_MODE_SELECT** (1dabba91,
+- **Intra 64x64-parent 4-way slivers now require TX_MODE_SELECT** (18e8dd7f,
   #34): the 3fa735dc sliver TX cap (TX_64X16/16X64 -> TX_32X16/16X32) is
   decoder-followable only via the written intra tx-size depth -- a
   TX_MODE_SELECT symbol. With `rdo_tx_decision=false` the frame header
   signals TX_MODE_LARGEST, no tx-size symbol exists, and conforming decoders
   (aomdec, rav1d-safe) derived the uncapped sliver transform against capped
   coefficient units -- guaranteed desync ("Corrupted segment_ids" / "Failed
-  to decode tile data"). Latent since 7d254289 (HORZ_4/VERT_4 Phase 1);
+  to decode tile data"). Latent since 363efc0b (HORZ_4/VERT_4 Phase 1);
   reachable via `override_partition_range` max=64 and the stock speed 6-8
   presets (partition max 64 + rdo_tx off) on intra frames.
   `encode_partition_topdown` now offers intra 64-parent 4-way (and nested
@@ -609,7 +609,7 @@ none was taken as part of a routine dependency refresh:
   Sharpness-0 output (every non-StillImage config) is byte-identical
   (18/18-cell md5 gate vs the previous master binary).
 - **Filter-intra predictions now byte-match conforming decoders**
-  (32477046, zenrav1e#33): `get_intra_edges` prepared DC's edge needs for
+  (0ae14371, zenrav1e#33): `get_intra_edges` prepared DC's edge needs for
   filter-intra blocks (no top-left ever — fed 128 instead of the corner
   pixel; no left column at x==0), and `pred_filter_intra` read the
   bottom-to-top left-edge buffer un-reversed (upside-down left column).
@@ -625,7 +625,7 @@ none was taken as part of a routine dependency refresh:
   filter-intra is measurable again (spot: 5048 gray q60 s2+tune, fi-on
   ssim2 59.50 pre-fix -> 75.11 post-fix vs 75.00 shipped).
 - **Signaled sgrproj units now always apply to the encoder recon**
-  (17cff82f, zenrav1e#32): an inherited 2019 skip left `Sgrproj`
+  (4fecfa9c, zenrav1e#32): an inherited 2019 skip left `Sgrproj`
   restoration units unapplied in `lrf_filter_frame` when
   `enable_cdef=false`, while the sgrproj RDO (gated only on
   `enable_restoration`) still selected and signaled them — cdef-off +
@@ -638,7 +638,7 @@ none was taken as part of a routine dependency refresh:
   (lrf on, filter-intra off) measures 0.000; LRF application itself is
   byte-exact on 27 isolation cells + 120 all-defaults cells.
 - **Skipped intra blocks now write their prediction into the recon**
-  (b30dd752): `write_tx_blocks` early-returned on skip, so any intra block
+  (c3a9bdfe): `write_tx_blocks` early-returned on skip, so any intra block
   whose residual quantized to zero (coded skip=1) left stale RDO-trial
   pixels in the recon buffer; every later intra prediction chained off
   them — valid bitstreams whose decoded image drifts from the encoder's
@@ -647,7 +647,7 @@ none was taken as part of a routine dependency refresh:
   to previous encodes wherever a forced-skip intra block occurred.
 
 ### Added
-- **`examples/recon_probe.rs`** (17cff82f): encodes a single-frame 4:2:0
+- **`examples/recon_probe.rs`** (4fecfa9c): encodes a single-frame 4:2:0
   y4m still with direct `cdef`/`lrf` speed-setting control (the CLI does
   not expose cdef) and emits IVF + the encoder's reconstruction, for
   recon-vs-decoder byte-agreement probing.
@@ -696,7 +696,7 @@ none was taken as part of a routine dependency refresh:
   config and for tune-off verified against the previous master binary.
   Record: zenavif benchmarks/rd_gap_qmdist_2026-07-03.tsv +
   docs/RD_GAP_VS_LIBAOM.md "QM-weighted RD distortion".
-- **AV1 palette mode** (68a8d81f, 5f82e2d4, cda831e7): full encoder-side
+- **AV1 palette mode** (71ac047a, 5f82e2d4, 736fe174): full encoder-side
   implementation of the screen-content palette tool, default OFF behind
   `SpeedSettings.prediction.palette` (`PaletteMode::{Off, Auto, Always}`,
   `--palette` on the CLI). Luma palettes of 2-8 colors: libaom-ported
@@ -716,7 +716,7 @@ none was taken as part of a routine dependency refresh:
   -15.3%/-82.5%, scans -14.8%/-36.5%, with butteraugli-p3 agreeing.
   UV palette search and palette-in-inter-frames are not implemented (the
   UV flag is coded "off"; both are conformant omissions).
-- **Per-superblock delta-q coding** (d125713f): the encoder can now code real
+- **Per-superblock delta-q coding** (ddc4232a): the encoder can now code real
   `delta_q` syntax — frame-header `delta_q_present`/`delta_q_res` (spec
   5.9.17), the per-SB `delta_q_index` symbol at the first block of each
   superblock (spec-exact skip-SB omission and per-tile qindex predictor),
@@ -727,7 +727,7 @@ none was taken as part of a routine dependency refresh:
   zenrav1e#27) that any delta coding would have desynced on. Inert unless a
   frame sets `delta_q_present` — byte-identity vs previous master verified
   across tunes.
-- **Variance Boost per-SB delta-q for `Tune::Ssimulacra2`** (66733720): port
+- **Variance Boost per-SB delta-q for `Tune::Ssimulacra2`** (03761164): port
   of libaom's `DELTA_Q_VARIANCE_BOOST` (allintra_vis.c rev 632172a4,
   SVT-AV1-PSY lineage) through the real delta-q syntax — flat/fine-gradient
   superblocks get a finer quantizer (octile-5 smoothed 8×8 variance, aom
@@ -746,7 +746,7 @@ none was taken as part of a routine dependency refresh:
   activity-masks distortion. 110/110-cell conformance (aomdec +
   rav1d-safe) at both s2+tune and s1-deep+tune, at strength 3.0 AND at
   the shipped 1.0. Record: zenavif benchmarks/rd_gap_deltaq_2026-07-02.tsv.
-- **`Tune::Ssimulacra2`** (a37faea8): SSIMULACRA2-tuned still-image mode
+- **`Tune::Ssimulacra2`** (51cea7b9): SSIMULACRA2-tuned still-image mode
   porting the two libaom `--tune=ssimulacra2` mechanisms that measured as
   wins on top of the Psychovisual pipeline — aom-parity chroma delta-q by
   subsampling, and the SSIMULACRA2 QM level curves with QM always on.
@@ -759,13 +759,13 @@ none was taken as part of a routine dependency refresh:
   byte-identical to previous behavior.
 
 ### Fixed
-- **`qm_v` omitted whenever a QM frame's u/v delta-qs coincided** (9a8eaf61).
+- **`qm_v` omitted whenever a QM frame's u/v delta-qs coincided** (5dc97d39).
   AV1 5.9.12 codes `qm_v` iff the sequence header's `separate_uv_delta_q`
   (always 1 here); gating it on the frame-level `diff_uv_delta` produced
   streams aomdec rejects and dav1d-lineage decoders silently mis-parse.
   Masked by the Daala chroma offsets (u ≠ v almost always); exposed by
   `Tune::Ssimulacra2`'s aom-style chroma delta-q (u == v). zenrav1e#29.
-- **Rectangular transforms quantized with transposed QM weights** (2310c7be).
+- **Rectangular transforms quantized with transposed QM weights** (2bfd02f8).
   rav1e stores coefficients transposed (like dav1d); `qm_table()` didn't swap
   w/h the way rav1d-safe's `dav1d_qm_tbl` mapping deliberately does, so every
   rect TX used the transposed matrix — self-consistent in the encoder, wrong
@@ -773,7 +773,7 @@ none was taken as part of a routine dependency refresh:
   existing curve picks, catastrophic at steeper levels (decoded ssim2
   85.7→55.7 at cavif Q85 with the ssimulacra2-tune curve). Adds
   transpose-pair + rav1d-reference spot tests. zenrav1e#29.
-- **64×64-parent `HORZ_4`/`VERT_4` slivers emitted corrupt bitstreams** (3fa735dc).
+- **64×64-parent `HORZ_4`/`VERT_4` slivers emitted corrupt bitstreams** (afd2bc19).
   `BLOCK_64X16`/`BLOCK_16X64` — reachable only via `override_partition_range`
   up to 64 — desynced every conforming decoder through their never-validated
   `TX_64X16`/`TX_16X64` max transforms. Intra slivers now cap to
@@ -855,7 +855,7 @@ none was taken as part of a routine dependency refresh:
   `angle_delta` syntax element for directional-mode blocks of those two sizes —
   a missing-symbol bitstream desync that any spec-conformant decoder rejects.
   Added `BlockSize::ge_8x8_ordinal()` and swapped it in at the 4 affected call
-  sites (2866397e). Found while re-investigating the HORZ_4/VERT_4 conformance
+  sites (a827e89d). Found while re-investigating the HORZ_4/VERT_4 conformance
   bug from the previous session's attempt at #26.
 - **No panic on a coded-lossless inter frame (#24)** — `encode` fuzzing tripped
   `debug_assert!(depth <= MAX_TX_DEPTH)` in `tx_size_to_depth`
@@ -960,8 +960,8 @@ none was taken as part of a routine dependency refresh:
   (imazen/zenrav1e#10, fuzz target `encode_decode_hbd`). Fix routes 8-bit-in-u16
   through the correctly-clamped Rust kernels in `transform/inverse.rs`,
   `predict.rs`, and `mc.rs` `put_8tap` — the guard the aarch64 paths and x86
-  `prep_8tap`/`mc_avg` already had (62df2ec9). Regression test
-  `src/test_8bit_u16.rs` (9a72bc3d).
+  `prep_8tap`/`mc_avg` already had (8f5e5c43). Regression test
+  `src/test_8bit_u16.rs` (906e36f1).
 
 ### Added
 - **One-level-deeper SPLIT child estimate in the topdown partition trial
@@ -971,7 +971,7 @@ none was taken as part of a routine dependency refresh:
   systematically pessimistic vs the exactly-evaluated NONE/HORZ/VERT/
   HORZ_4/VERT_4 candidates. Each SPLIT child's trial cost is now
   `min(NONE-leaf, tell-metered child-SPLIT symbol + 4 quarter NONE-leaves)`
-  (`rdo_split_child_deeper_cost`, b073182c) — exactly the first comparison
+  (`rdo_split_child_deeper_cost`, 35932190) — exactly the first comparison
   the child's own future search will make — with winning deeper state kept
   for sibling estimation and losing state fully rolled back. Measured
   (22-image photo corpus × 12-Q grid, cavif -s2): BD-rate vs libaom-slow
@@ -1033,7 +1033,7 @@ none was taken as part of a routine dependency refresh:
   the two uniform 4-way splits for `BLOCK_16X16`/`32X32`/`64X64` blocks fully
   contained within the frame, gated by `non_square_partition_max_threshold`.
   Previously 0 of the 6 "extended" AV1 partition types were ever attempted by
-  the RDO search at any speed; this closed 2 of the 6 (7d254289), and Phase 2
+  the RDO search at any speed; this closed 2 of the 6 (363efc0b), and Phase 2
   above closes the remaining 4. Measured
   extended-block-size area share 1.8-56% per cell across a 22-image photo
   corpus x 5 quality levels (110 cells), `aomdec`-clean (verified against the
@@ -1051,21 +1051,21 @@ none was taken as part of a routine dependency refresh:
 ## [0.1.3] - 2026-04-17
 
 ### Fixed
-- Filter intra: forward `use_filter_intra` / `filter_intra_mode` through `rdo_tx_type_decision` so tx_type cost is estimated against the correctly remapped CDF instead of DC_PRED's (04129b4e). See imazen/zenrav1e#5 for the remaining speed 1 quality regression.
-- Filter intra: map `FILTER_PAETH_PRED` to `DC_PRED` in `fimode_to_intradir` (matches AV1 spec and dav1d), and add the skip early-return to `write_tx_blocks` that the inter path already had — both fixed CDF/arithmetic-coder desync on 8-bit content (2d0ae25c).
-- Filter intra: index the transform type CDF via `fimode_to_intradir[filter_intra_mode]` instead of `y_mode` per AV1 spec 5.11.40, producing bitstreams that libaom accepts (d696f4d1). Fixes imazen/zenrav1e#4, imazen/zenavif#7.
-- Scenechange feature: restore `CpuFeatureLevel::default()` so the default-features build compiles against av-scenechange's multi-variant enum (f6bb314f).
-- CLI: enable `--quantizer 0` lossless encoding (the library already supported it) and fix binary imports after the package rename from `rav1e` to `zenrav1e` (d5f2d89b).
+- Filter intra: forward `use_filter_intra` / `filter_intra_mode` through `rdo_tx_type_decision` so tx_type cost is estimated against the correctly remapped CDF instead of DC_PRED's (3958feb3). See imazen/zenrav1e#5 for the remaining speed 1 quality regression.
+- Filter intra: map `FILTER_PAETH_PRED` to `DC_PRED` in `fimode_to_intradir` (matches AV1 spec and dav1d), and add the skip early-return to `write_tx_blocks` that the inter path already had — both fixed CDF/arithmetic-coder desync on 8-bit content (63495d14).
+- Filter intra: index the transform type CDF via `fimode_to_intradir[filter_intra_mode]` instead of `y_mode` per AV1 spec 5.11.40, producing bitstreams that libaom accepts (47f1c5d7). Fixes imazen/zenrav1e#4, imazen/zenavif#7.
+- Scenechange feature: restore `CpuFeatureLevel::default()` so the default-features build compiles against av-scenechange's multi-variant enum (d29b614c).
+- CLI: enable `--quantizer 0` lossless encoding (the library already supported it) and fix binary imports after the package rename from `rav1e` to `zenrav1e` (8ceebf15).
 
 ### Added
-- Fuzz: 197-entry AV1 encoder fuzz dictionary covering speed presets, quantizer values, bit depths, chroma sampling, color description enums, dimensions, tile config, key-frame intervals, rational time bases, HDR metadata, and boundary values, organised per fuzz target (11f7982e).
-- CI: nightly fuzz workflow — 60 s on push, 5 min nightly (84affb4d).
+- Fuzz: 197-entry AV1 encoder fuzz dictionary covering speed presets, quantizer values, bit depths, chroma sampling, color description enums, dimensions, tile config, key-frame intervals, rational time bases, HDR metadata, and boundary values, organised per fuzz target (16a7c346).
+- CI: nightly fuzz workflow — 60 s on push, 5 min nightly (09f0d3a2).
 
 ### Changed
-- Replaced 15 `unimplemented!()` sites in the Y4M decoder, `quantize`, `lrf`, `transform/inverse`, and `me` with `panic!()` / match-on-supported-values so unsupported-but-theoretically-reachable cases produce clear messages instead of generic "not yet implemented" (0143f066).
-- Replaced 11 truly unreachable `unimplemented!()` sites in `header`, `frame_header`, `block_unit`, and `rdo` with `unreachable!()` + explanatory comments documenting why the path is impossible in normal encoder usage (51f1f856).
-- Added tooling paths (`.superwork/`, `.claude/`, `.zenbench/`, `copter-report/`, profraw/profdata, fuzz logs, Cargo.toml backups) to `.gitignore` (3aa5af25).
-- Bumped indirect `git2` dependency from 0.20.2 to 0.20.4 via dependabot (b6a8bc8f).
+- Replaced 15 `unimplemented!()` sites in the Y4M decoder, `quantize`, `lrf`, `transform/inverse`, and `me` with `panic!()` / match-on-supported-values so unsupported-but-theoretically-reachable cases produce clear messages instead of generic "not yet implemented" (fe1e3a17).
+- Replaced 11 truly unreachable `unimplemented!()` sites in `header`, `frame_header`, `block_unit`, and `rdo` with `unreachable!()` + explanatory comments documenting why the path is impossible in normal encoder usage (c47ccd82).
+- Added tooling paths (`.superwork/`, `.claude/`, `.zenbench/`, `copter-report/`, profraw/profdata, fuzz logs, Cargo.toml backups) to `.gitignore` (8355bb9d).
+- Bumped indirect `git2` dependency from 0.20.2 to 0.20.4 via dependabot (a498a826).
 - Earlier this release cycle: Edition 2024 / MSRV 1.89, `safe_unaligned_simd` minimum 0.2.5, archmage / magetypes 0.9, comprehensive CI (6-platform matrix with ASM on x64, i686, clippy, fmt, MSRV check, Codecov).
 
 ## 0.1.0
