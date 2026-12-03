@@ -1,5 +1,7 @@
 # Changelog
 
+[![commits since latest release](https://img.shields.io/github/commits-since/imazen/zenrav1e/latest?style=flat-square)](https://github.com/imazen/zenrav1e/releases)
+
 ## [Unreleased]
 
 - Preserve the intraBC predicate while satisfying Rust 1.100 needless_bool; unchanged identity pins and reconstruction gates pass.
