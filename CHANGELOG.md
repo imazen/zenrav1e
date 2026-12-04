@@ -7,6 +7,8 @@
 - Preserve the intraBC predicate while satisfying Rust 1.100 needless_bool; unchanged identity pins and reconstruction gates pass.
 
 ### Fixed
+- Reject lossless inter skip candidates unless every visible predicted sample exactly equals the source; a small weighted error must not beat an exact residual. This fixes one-code errors on reordered 17×17 4:4:4 edges.
+- Accept 1–15-pixel sequence dimensions, with strict decode/reconstruction coverage through 1×1 across 8/10/12-bit and all chroma layouts.
 - Retain every reconstruction-gate cell and decoder log, refuse reused output directories, and honor CARGO_TARGET_DIR for the gate binaries.
 - Signal full-range AV1 samples in the cooptloop trace example, matching its PPM conversion and synthetic source; independently check the emitted range and full decode.
 - Preserve visible shared-chroma error and partial weighted-SSE chunks at frame edges; permit forced 4x4 inter partitions for monochrome and 4:4:4. See `benchmarks/sub8_inter_2026-09-07.md`.
