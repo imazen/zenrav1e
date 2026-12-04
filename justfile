@@ -76,7 +76,8 @@ gate-recon:
     #!/usr/bin/env bash
     set -euo pipefail
     cargo build --release --example ivf_raw
-    IVF_RAW="${IVF_RAW:-{{justfile_directory()}}/target/release/examples/ivf_raw}" \
+    gate_recon_target="${CARGO_TARGET_DIR:-{{justfile_directory()}}/target}"
+    IVF_RAW="${IVF_RAW:-$gate_recon_target/release/examples/ivf_raw}" \
     AOMDEC="${AOMDEC:-$(command -v aomdec || true)}" \
     bash scripts/gate_recon.sh
 
@@ -121,5 +122,21 @@ miri:
 
 # Separate builds: compiled ARM assembly versus default Rust fallback.
 arm-tiers-macos features="threading":
-    mkdir -p "$HOME/tmp"
-    CARGO_BUILD_JOBS=4 RAYON_NUM_THREADS=4 OMP_NUM_THREADS=4 TMPDIR="$HOME/tmp" nice -n 19 /usr/bin/time -l cargo bench --locked -p zenrav1e --bench tier_isolation --features {{features}} -- --format=llm > "$HOME/tmp/zenrav1e-arm-{{features}}.log" 2>&1
+    #!/usr/bin/env bash
+    set -euo pipefail
+    stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    artifact_dir="$HOME/tmp/zenrav1e-arm-{{features}}-$stamp"
+    log="$HOME/tmp/zenrav1e-arm-{{features}}-$stamp.log"
+    mkdir -p "$artifact_dir"
+    ZENRAV1E_BENCH_ARTIFACT_DIR="$artifact_dir" CARGO_BUILD_JOBS=4 RAYON_NUM_THREADS=4 OMP_NUM_THREADS=4 TMPDIR="$HOME/tmp" \
+      nice -n 19 /usr/bin/time -l cargo bench -p zenrav1e --bench tier_isolation --features {{features}} -- --cpu-policy=unrestricted --format=llm > "$log" 2>&1
+    printf 'Benchmark log: %s\nBitstreams: %s\n' "$log" "$artifact_dir"
+
+
+# Independent AV1 range signaling and full decode; output must be fresh.
+trace-range-check out:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --locked --example cooptloop_trace_dump --features cooptloop_trace
+    trace_target_dir="${CARGO_TARGET_DIR:-target}"
+    python3 scripts/check_trace_range.py "$trace_target_dir/debug/examples/cooptloop_trace_dump" {{quote(out)}}

@@ -27,8 +27,8 @@
 //! [`clear`] between encodes so one trace maps to one encode.
 
 use std::cell::Cell;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// One trace row. `row`: 0 = currency eval (plain), 1 = currency eval
 /// (per-block scaled lambda), 2 = block decision. `mode`/`tx_size`/`skip` are
@@ -72,12 +72,13 @@ fn cap() -> usize {
 }
 
 fn push(r: Record) {
-  if let Ok(mut b) = BUF.lock() {
-    if b.len() < cap() {
-      b.push(r);
-    } else {
-      DROPPED.fetch_add(1, Ordering::Relaxed);
-    }
+  let cap = cap();
+  // Records are appended whole, and dumping only reads the buffer.
+  let mut b = BUF.lock().unwrap_or_else(PoisonError::into_inner);
+  if b.len() < cap {
+    b.push(r);
+  } else {
+    DROPPED.fetch_add(1, Ordering::Relaxed);
   }
 }
 
@@ -164,7 +165,7 @@ pub fn record(
 
 /// Number of records buffered so far.
 pub fn len() -> usize {
-  BUF.lock().map(|b| b.len()).unwrap_or(0)
+  BUF.lock().unwrap_or_else(PoisonError::into_inner).len()
 }
 
 /// Rows dropped because the `COOPTLOOP_TRACE_CAP` bound was hit. Non-zero
@@ -176,9 +177,8 @@ pub fn dropped() -> u64 {
 /// Drop all buffered records and reset the drop counter (call between encodes
 /// so one trace maps to one encode). Block seq numbering continues.
 pub fn clear() {
-  if let Ok(mut b) = BUF.lock() {
-    b.clear();
-  }
+  let mut b = BUF.lock().unwrap_or_else(PoisonError::into_inner);
+  b.clear();
   DROPPED.store(0, Ordering::Relaxed);
 }
 
@@ -187,12 +187,10 @@ pub fn clear() {
 ///
 /// # Errors
 /// Returns the underlying [`std::io::Error`] if `path` cannot be created or a
-/// write fails, or an `Other` error if the trace buffer's lock was poisoned.
+/// write fails.
 pub fn dump_tsv(path: &str) -> std::io::Result<usize> {
   use std::io::Write;
-  let b = BUF
-    .lock()
-    .map_err(|_| std::io::Error::other("cooptloop_trace buffer poisoned"))?;
+  let b = BUF.lock().unwrap_or_else(PoisonError::into_inner);
   let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
   writeln!(
     f,
@@ -216,5 +214,40 @@ pub fn dump_tsv(path: &str) -> std::io::Result<usize> {
       r.skip
     )?;
   }
+  f.flush()?;
   Ok(b.len())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn trace_keeps_completed_records_after_unwind() {
+    let unwind = std::panic::catch_unwind(|| {
+      let mut records = BUF.lock().unwrap_or_else(PoisonError::into_inner);
+      records.push(Record {
+        block_seq: u64::MAX,
+        bo_x: 0,
+        bo_y: 0,
+        bsize: 0,
+        row: 0,
+        lambda: 1.0,
+        rate_bits: 1.0,
+        distortion: 1.0,
+        cost: 2.0,
+        mode: 255,
+        tx_size: 255,
+        skip: 255,
+      });
+      panic!("interrupted trace");
+    });
+    assert!(unwind.is_err());
+    assert!(BUF.is_poisoned());
+    assert!(len() > 0);
+
+    let mut records = BUF.lock().unwrap_or_else(PoisonError::into_inner);
+    records.retain(|record| record.block_seq != u64::MAX);
+    BUF.clear_poison();
+  }
 }

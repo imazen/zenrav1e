@@ -332,3 +332,25 @@ Recommended config:
 - **Quality priority**: `enable_qm: true` + force `rdo_tx_decision: true`
   (-10.3% BD-Rate, ~3x encode time)
 - Everything else default/off.
+
+
+## Known bugs: trace example range signaling (fixed 2026-11-13)
+
+`cooptloop_trace_dump` converts PPM with full-range BT.601 and synthesizes
+full-range code values, but inherited limited-range signaling. The example now
+sets PixelRange::Full. `just trace-range-check <fresh-dir>` checks a real 16x16
+black/white PPM encode through ffprobe and a full independent ffmpeg decode.
+The failing-first control reports `tv`; the repaired output reports `pc`.
+The decision trace is byte-identical for this witness. This fixes the example's
+color interpretation, not native encoder RD policy. Old PPM-generated IVF
+outputs retain their original range flag and need correct interpretation before
+reuse in perceptual scoring; existing records are preserved.
+
+
+The reconstruction gate now honors CARGO_TARGET_DIR and requires a fresh WORK
+path. It preserves every cell's IVF, encoder reconstruction, independent raw
+decodes and logs. It no longer overwrites prior cells or deletes WORK on exit.
+The unchanged 54-cell grid passes with both strict rav1d-safe and aomdec after
+this harness repair. Existing numerical and identity expectations are unchanged.
+
+Validation 2026-11-13: before and after the equivalent intraBC predicate rewrite, identity CI matched all 18 pinned cells and passed 80 arms; reconstruction passed all 54 cells with rav1d-safe and aomdec. Rust 1.100 all-target workspace clippy passed. Artifacts retained outside the repository.

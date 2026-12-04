@@ -1,6 +1,6 @@
 # Lossless inter skip and small sequence frames
 
-Baseline: `1447c200fd083916c69ac72c1335079ba4624b2e`, Linux x86_64.
+Baseline: `1965a1ab9bf65d677685836c7f25c70e1f09b66d`, Linux x86_64.
 This is correctness validation, not an encoder performance or quality benchmark.
 
 `tests/small_video_roundtrip.rs` exposed a source mismatch on an already valid
