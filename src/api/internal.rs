@@ -264,9 +264,12 @@ pub(crate) struct ContextInner<T: Pixel> {
   t35_q: BTreeMap<u64, Box<[T35]>>,
   /// Optional external per-superblock hints per frame
   frame_hints_q: BTreeMap<u64, Arc<crate::frame::FrameHints>>,
-  /// Cooperative cancellation token.
+  /// Cooperative cancellation and progress pulse.
   #[cfg(feature = "stop")]
-  pub(crate) stop: Arc<dyn enough::Stop>,
+  pub(crate) stop: how_far::SharedPulse,
+  /// Cumulative encode-work planning for the currently installed pulse.
+  #[cfg(feature = "stop")]
+  pub(crate) progress: Arc<crate::encoder::EncodeProgress>,
 }
 
 impl<T: Pixel> ContextInner<T> {
@@ -343,7 +346,25 @@ impl<T: Pixel> ContextInner<T> {
       t35_q: BTreeMap::new(),
       frame_hints_q: BTreeMap::new(),
       #[cfg(feature = "stop")]
-      stop: Arc::new(enough::Unstoppable),
+      stop: how_far::SharedPulse::default(),
+      #[cfg(feature = "stop")]
+      progress: Arc::new(crate::encoder::EncodeProgress::default()),
+    }
+  }
+
+  /// Replace or clear the cooperative cancellation/progress pulse, propagating
+  /// the updated token onto any frames already queued by lookahead.
+  #[cfg(feature = "stop")]
+  pub(crate) fn set_pulse(&mut self, pulse: how_far::SharedPulse) {
+    let same_pulse = core::ptr::eq(self.stop.as_pulse(), pulse.as_pulse());
+    self.stop = pulse;
+    if !same_pulse {
+      self.progress = Arc::new(crate::encoder::EncodeProgress::default());
+    }
+    let token =
+      crate::encoder::StopToken::new(self.stop.clone(), self.progress.clone());
+    for frame_data in self.frame_data.values_mut().flatten() {
+      frame_data.fi.stop = token.clone();
     }
   }
 
@@ -687,7 +708,10 @@ impl<T: Pixel> ContextInner<T> {
       }
       #[cfg(feature = "stop")]
       {
-        fi.stop = crate::encoder::StopToken::new(self.stop.clone());
+        fi.stop = crate::encoder::StopToken::new(
+          self.stop.clone(),
+          self.progress.clone(),
+        );
       }
       Ok(Some(fi))
     } else {
@@ -708,8 +732,10 @@ impl<T: Pixel> ContextInner<T> {
       assert!(fi.is_some());
       #[cfg(feature = "stop")]
       {
-        fi.as_mut().unwrap().stop =
-          crate::encoder::StopToken::new(self.stop.clone());
+        fi.as_mut().unwrap().stop = crate::encoder::StopToken::new(
+          self.stop.clone(),
+          self.progress.clone(),
+        );
       }
       Ok(fi)
     }

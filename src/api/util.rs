@@ -323,3 +323,13 @@ impl From<enough::StopReason> for EncoderStatus {
     EncoderStatus::Cancelled
   }
 }
+
+#[cfg(feature = "stop")]
+impl enough::AsStopReason for EncoderStatus {
+  fn as_stop_reason(&self) -> Option<enough::StopReason> {
+    match self {
+      EncoderStatus::Cancelled => Some(enough::StopReason::Cancelled),
+      _ => None,
+    }
+  }
+}

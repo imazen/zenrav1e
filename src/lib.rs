@@ -57,6 +57,8 @@ whereat::define_at_crate_info!();
 
 #[cfg(feature = "stop")]
 pub use enough::{Stop, StopReason, Unstoppable};
+#[cfg(feature = "stop")]
+pub use how_far::{PlanError, Pulse, SharedPulse};
 
 pub(crate) mod built_info {
   // The file has been placed there by the build script.
