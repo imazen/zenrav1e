@@ -487,13 +487,7 @@ impl<T: Pixel> Context<T> {
   /// count is inherently cumulative, so use a fresh leaf for a new operation
   /// whose fraction must start at zero.
   pub fn set_pulse(&mut self, pulse: how_far::SharedPulse) {
-    let same_pulse =
-      core::ptr::eq(self.inner.stop.as_pulse(), pulse.as_pulse());
-    self.inner.stop = pulse;
-    if !same_pulse {
-      self.inner.progress =
-        std::sync::Arc::new(crate::encoder::EncodeProgress::default());
-    }
+    self.inner.set_pulse(pulse);
   }
 
   /// Share a borrowed pulse for use as this context's cancellation/progress

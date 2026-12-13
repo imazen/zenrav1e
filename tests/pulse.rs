@@ -707,3 +707,91 @@ fn encoder_status_as_stop_reason_and_timed_out_mapping() {
   assert_eq!(err.as_stop_reason(), Some(StopReason::Cancelled));
   tree.finish(Outcome::Cancelled).unwrap();
 }
+
+#[test]
+fn set_pulse_updates_already_queued_lookahead_frames() {
+  // Use B-frame reordering (`low_latency = false`) with lookahead > 1 so
+  // frames are queued into `frame_data` before `receive_packet` encodes them.
+  let mut config = video_config(64, 64, true);
+  config.low_latency = false;
+  config.speed_settings.rdo_lookahead_frames = 2;
+  config.speed_settings.scene_detection_mode = SceneDetectionSpeed::None;
+
+  // Case 1: Start unstoppable, queue multiple frames so lookahead populates
+  // `frame_data` (and encode one packet so lookahead is definitely active),
+  // then install a cancelling pulse (`TimedOut` / `Cancelled`) via
+  // `set_pulse`. The very next queued frame must fail with `Cancelled`.
+  let initial_tree = PulseTree::new(
+    Phase::new("initial_unstoppable", Total::Unknown),
+    Unstoppable,
+  );
+  let mut ctx: Context<u8> = Config::new()
+    .with_encoder_config(config.clone())
+    .with_threads(1)
+    .new_context()
+    .unwrap();
+  ctx.set_pulse(how_far_along::Pulse::share(&initial_tree).unwrap());
+
+  for idx in 0..4 {
+    send_indexed_frame(&mut ctx, 64, 64, idx);
+  }
+  ctx.flush();
+
+  // Drain until the first packet (keyframe) is emitted, ensuring subsequent
+  // reordered/lookahead frames are already queued in `frame_data`.
+  let first_packet = loop {
+    match ctx.receive_packet() {
+      Ok(packet) => break packet,
+      Err(EncoderStatus::Encoded) => continue,
+      Err(err) => panic!("unexpected initial status: {err:?}"),
+    }
+  };
+  assert_eq!(first_packet.input_frameno, 0);
+
+  // Install a cancelled (`TimedOut`) pulse while frames remain queued.
+  let cancel_tree =
+    PulseTree::new(Phase::new("late_timed_out", Total::Unknown), TimedOutStop);
+  ctx.set_pulse(how_far_along::Pulse::share(&cancel_tree).unwrap());
+
+  let next_result = loop {
+    match ctx.receive_packet() {
+      Ok(packet) => break Ok(packet),
+      Err(EncoderStatus::Encoded) => continue,
+      Err(err) => break Err(err),
+    }
+  };
+  assert_eq!(
+    next_result.as_ref().map(|p| p.input_frameno),
+    Err(&EncoderStatus::Cancelled),
+    "queued lookahead frame must observe newly installed cancelled pulse"
+  );
+  assert_eq!(
+    next_result.unwrap_err().as_stop_reason(),
+    Some(StopReason::Cancelled)
+  );
+  initial_tree.finish(Outcome::Succeeded).unwrap();
+  cancel_tree.finish(Outcome::Cancelled).unwrap();
+
+  // Case 2: Start with a cancelled pulse so lookahead queues frames bound to
+  // it, then clear via `SharedPulse::default()`. All queued frames must encode.
+  let (stop, stop_state) = FireAtPoll::new(1);
+  let blocked_tree =
+    PulseTree::new(Phase::new("initially_cancelled", Total::Unknown), stop);
+  let mut ctx2: Context<u8> = Config::new()
+    .with_encoder_config(config)
+    .with_threads(1)
+    .new_context()
+    .unwrap();
+  ctx2.set_pulse(how_far_along::Pulse::share(&blocked_tree).unwrap());
+
+  for idx in 0..4 {
+    send_indexed_frame(&mut ctx2, 64, 64, idx);
+  }
+  ctx2.flush();
+
+  ctx2.set_pulse(SharedPulse::default());
+  let packets = drain_available_packets(&mut ctx2);
+  assert_eq!(packets.len(), 4);
+  assert_eq!(stop_state.polls.load(Ordering::Acquire), 0);
+  blocked_tree.finish(Outcome::Succeeded).unwrap();
+}

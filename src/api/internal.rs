@@ -352,6 +352,22 @@ impl<T: Pixel> ContextInner<T> {
     }
   }
 
+  /// Replace or clear the cooperative cancellation/progress pulse, propagating
+  /// the updated token onto any frames already queued by lookahead.
+  #[cfg(feature = "stop")]
+  pub(crate) fn set_pulse(&mut self, pulse: how_far::SharedPulse) {
+    let same_pulse = core::ptr::eq(self.stop.as_pulse(), pulse.as_pulse());
+    self.stop = pulse;
+    if !same_pulse {
+      self.progress = Arc::new(crate::encoder::EncodeProgress::default());
+    }
+    let token =
+      crate::encoder::StopToken::new(self.stop.clone(), self.progress.clone());
+    for frame_data in self.frame_data.values_mut().flatten() {
+      frame_data.fi.stop = token.clone();
+    }
+  }
+
   #[profiling::function]
   pub fn send_frame(
     &mut self, mut frame: Option<Arc<Frame<T>>>,
