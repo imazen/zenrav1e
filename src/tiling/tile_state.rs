@@ -99,14 +99,6 @@ pub struct TileStateMut<'a, T: Pixel> {
   pub intrabc_hash: Option<Box<IntrabcHashTable>>,
 }
 
-impl<T: Pixel> Drop for TileStateMut<'_, T> {
-  fn drop(&mut self) {
-    for p in 0..MAX_PLANES {
-      self.rec.planes[p].flush_scatter();
-    }
-  }
-}
-
 /// Contains information for a coded block that is
 /// useful to persist. For example, the intra edge
 /// filter requires surrounding coded block information.

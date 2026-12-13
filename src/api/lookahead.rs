@@ -103,6 +103,7 @@ pub(crate) fn estimate_intra_costs<T: Pixel>(
         &edge_buf,
         cpu_feature_level,
       );
+      drop(plane_after_prediction_region);
 
       let plane_after_prediction_region =
         plane_after_prediction.region(Area::Rect {

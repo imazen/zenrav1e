@@ -1340,14 +1340,18 @@ impl<'a, T: Pixel> Iterator for TileIterMulti<'a, T> {
         let (me_head, me_tail) =
           std::mem::take(&mut self.me_rem).split_at_mut(mc * mr);
         self.me_rem = me_tail;
+        let fmvs = &me_read[rf];
+        let frame_slice = fmvs.stats_slice();
+        let snap_ptr = frame_slice.as_ptr() as usize;
+        let snap_len = frame_slice.len();
+        let snap_cols = fmvs.cols;
+        let snap_rows = fmvs.rows;
         if mc > 0 && mr > 0 {
-          let fmvs = &me_read[rf];
-          let copy_cols = mc.min(fmvs.cols.saturating_sub(meta.me_x));
-          let copy_rows = mr.min(fmvs.rows.saturating_sub(meta.me_y));
+          let copy_cols = mc.min(snap_cols.saturating_sub(meta.me_x));
+          let copy_rows = mr.min(snap_rows.saturating_sub(meta.me_y));
           if copy_cols > 0 && copy_rows > 0 {
-            let frame_slice = fmvs.stats_slice();
             for r in 0..copy_rows {
-              let src_start = (meta.me_y + r) * fmvs.cols + meta.me_x;
+              let src_start = (meta.me_y + r) * snap_cols + meta.me_x;
               let dst_start = r * mc;
               me_head[dst_start..dst_start + copy_cols].copy_from_slice(
                 &frame_slice[src_start..src_start + copy_cols],
@@ -1370,6 +1374,10 @@ impl<'a, T: Pixel> Iterator for TileIterMulti<'a, T> {
             y: meta.me_y,
             cols: mc,
             rows: mr,
+            snap_ptr,
+            snap_len,
+            snap_cols,
+            snap_rows,
             initial,
           })),
         ));
@@ -2471,21 +2479,81 @@ pub mod test {
     }
 
     // 2. Shrinking/replacing FrameMEStats between creation, next(), and drop
-    //    must not panic.
+    //    must not panic AND must not overwrite overlapping cells of a replaced
+    //    grid.
     let mut iter = ti.tile_iter_mut(&mut fs, &mut fb);
     {
       let mut g = shared_me.write().unwrap();
       g[0] = crate::me::FrameMEStats::new(2, 2);
     }
     let mut tc0 = iter.next().unwrap();
+    tc0.ts.me_stats[0][0][0].mv = MotionVector { col: 11, row: 22 };
     tc0.ts.me_stats[0][10][10].mv = MotionVector { col: 9, row: 9 };
     {
       let mut g = shared_me.write().unwrap();
-      g[0] = crate::me::FrameMEStats::new(1, 1);
+      let mut replacement = crate::me::FrameMEStats::new(1, 1);
+      replacement[0][0].mv = MotionVector { col: 77, row: 88 };
+      g[0] = replacement;
     }
     drop(tc0);
+    {
+      let g = shared_me.read().unwrap();
+      assert_eq!(g[0][0][0].mv, MotionVector { col: 77, row: 88 });
+    }
     let tc1 = iter.next().unwrap();
     drop(tc1);
+  }
+
+  #[test]
+  fn tile_iter_mut_replace_rec_plane_flushes_scatter() {
+    let (fi, mut fs, mut fb, rate) = setup(192, 144);
+    let ti = TilingInfo::from_target_tiles(
+      fi.sb_size_log2(),
+      fi.width,
+      fi.height,
+      rate,
+      1,
+      0,
+      false,
+    );
+    let dummy_cfg = fs.rec.planes[0].cfg.clone();
+    {
+      let mut iter = ti.tile_iter_mut(&mut fs, &mut fb);
+      let mut tc0 = iter.next().unwrap();
+      tc0.ts.rec.planes[0][2][3] = 321u16;
+      let removed = std::mem::replace(
+        &mut tc0.ts.rec.planes[0],
+        PlaneRegionMut::empty(&dummy_cfg),
+      );
+      // Drop the removed plane BEFORE `tc0` drops; its edit must flush.
+      drop(removed);
+      drop(tc0);
+    }
+    let rec_y = &fs.rec.planes[0];
+    let rx = rec_y.cfg.xorigin + 3;
+    let ry = rec_y.cfg.yorigin + 2;
+    assert_eq!(rec_y.data[ry * rec_y.cfg.stride + rx], 321u16);
+  }
+
+  #[test]
+  fn tile_iter_mut_read_guard_drop_does_not_deadlock() {
+    let (fi, mut fs, mut fb, rate) = setup(192, 144);
+    let ti = TilingInfo::from_target_tiles(
+      fi.sb_size_log2(),
+      fi.width,
+      fi.height,
+      rate,
+      1,
+      0,
+      false,
+    );
+    let shared_me = Arc::clone(&fs.frame_me_stats);
+    let mut iter = ti.tile_iter_mut(&mut fs, &mut fb);
+    let mut tc0 = iter.next().unwrap();
+    tc0.ts.me_stats[0][1][1].mv = MotionVector { col: 4, row: 5 };
+    // Hold a same-thread read guard across `drop(tc0)`; must not deadlock.
+    let _read_guard = shared_me.read().unwrap();
+    drop(tc0);
   }
 
   #[test]

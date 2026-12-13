@@ -34,6 +34,10 @@ pub(crate) struct TileMEStatsScatter<'a> {
   pub(crate) y: usize,
   pub(crate) cols: usize,
   pub(crate) rows: usize,
+  pub(crate) snap_ptr: usize,
+  pub(crate) snap_len: usize,
+  pub(crate) snap_cols: usize,
+  pub(crate) snap_rows: usize,
   pub(crate) initial: Vec<MEStats>,
 }
 
@@ -106,9 +110,28 @@ impl Drop for TileMEStatsMut<'_> {
       if !any_changed {
         return;
       }
-      let mut guard =
-        scatter.target.write().unwrap_or_else(PoisonError::into_inner);
+      let mut guard_opt = scatter.target.try_write().ok();
+      if guard_opt.is_none() {
+        for _ in 0..64 {
+          std::thread::yield_now();
+          if let Ok(g) = scatter.target.try_write() {
+            guard_opt = Some(g);
+            break;
+          }
+        }
+      }
+      let Some(mut guard) = guard_opt else {
+        return;
+      };
       let fmvs = &mut guard[scatter.rf];
+      let cur_slice = fmvs.stats_slice();
+      if cur_slice.as_ptr() as usize != scatter.snap_ptr
+        || cur_slice.len() != scatter.snap_len
+        || fmvs.cols != scatter.snap_cols
+        || fmvs.rows != scatter.snap_rows
+      {
+        return;
+      }
       let dst_stride = fmvs.cols;
       let write_cols = scatter.cols.min(dst_stride.saturating_sub(scatter.x));
       let write_rows = scatter.rows.min(fmvs.rows.saturating_sub(scatter.y));
