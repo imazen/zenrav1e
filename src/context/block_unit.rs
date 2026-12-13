@@ -737,7 +737,7 @@ impl ContextWriter<'_> {
     };
     let above_ctx = intra_mode_context[above_mode as usize];
     let left_ctx = intra_mode_context[left_mode as usize];
-    &self.fc.kf_y_cdf()[above_ctx][left_ctx]
+    &self.fc.kf_y_cdf[above_ctx][left_ctx]
   }
 
   pub fn write_intra_mode_kf<W: Writer>(
@@ -763,20 +763,19 @@ impl ContextWriter<'_> {
     };
     let above_ctx = intra_mode_context[above_mode as usize];
     let left_ctx = intra_mode_context[left_mode as usize];
-    let cdf = &self.fc.kf_y_cdf()[above_ctx][left_ctx];
+    let cdf = &self.fc.kf_y_cdf[above_ctx][left_ctx];
     symbol_with_update!(self, w, mode as u32, cdf);
   }
 
   pub fn get_cdf_intra_mode(&self, bsize: BlockSize) -> &[u16; INTRA_MODES] {
-    &self.fc.y_mode_cdf()[size_group_lookup[bsize as usize] as usize]
+    &self.fc.y_mode_cdf[size_group_lookup[bsize as usize] as usize]
   }
 
   #[inline]
   pub fn write_intra_mode<W: Writer>(
     &mut self, w: &mut W, bsize: BlockSize, mode: PredictionMode,
   ) {
-    let cdf =
-      &self.fc.y_mode_cdf()[size_group_lookup[bsize as usize] as usize];
+    let cdf = &self.fc.y_mode_cdf[size_group_lookup[bsize as usize] as usize];
     symbol_with_update!(self, w, mode as u32, cdf);
   }
 
@@ -786,10 +785,10 @@ impl ContextWriter<'_> {
     cfl_allowed: bool,
   ) {
     if cfl_allowed {
-      let cdf = &self.fc.uv_mode_cfl_cdf()[y_mode as usize];
+      let cdf = &self.fc.uv_mode_cfl_cdf[y_mode as usize];
       symbol_with_update!(self, w, uv_mode as u32, cdf);
     } else {
-      let cdf = &self.fc.uv_mode_cdf()[y_mode as usize];
+      let cdf = &self.fc.uv_mode_cdf[y_mode as usize];
       symbol_with_update!(self, w, uv_mode as u32, cdf);
     }
   }
@@ -802,7 +801,7 @@ impl ContextWriter<'_> {
       self,
       w,
       (angle + MAX_ANGLE_DELTA as i8) as u32,
-      &self.fc.angle_delta_cdf()
+      &self.fc.angle_delta_cdf
         [mode as usize - PredictionMode::V_PRED as usize]
     );
   }
@@ -810,7 +809,7 @@ impl ContextWriter<'_> {
   pub fn write_use_filter_intra<W: Writer>(
     &mut self, w: &mut W, enable: bool, block_size: BlockSize,
   ) {
-    let cdf = &self.fc.filter_intra_cdfs()[block_size as usize];
+    let cdf = &self.fc.filter_intra_cdfs[block_size as usize];
     symbol_with_update!(self, w, enable as u32, cdf);
   }
 
@@ -818,14 +817,14 @@ impl ContextWriter<'_> {
   /// frame with `allow_intrabc` (rav1d: `!decode_bool_adapt(cdf.m.intrabc)`
   /// gives `intra`; the coded symbol is "is intraBC", context-free).
   pub fn write_use_intrabc<W: Writer>(&mut self, w: &mut W, enable: bool) {
-    let cdf = self.fc.intrabc_cdf();
+    let cdf = &self.fc.intrabc_cdf;
     symbol_with_update!(self, w, enable as u32, cdf);
   }
 
   pub fn write_filter_intra_mode<W: Writer>(
     &mut self, w: &mut W, mode: FilterIntraMode,
   ) {
-    let cdf = self.fc.filter_intra_mode_cdf();
+    let cdf = &self.fc.filter_intra_mode_cdf;
     symbol_with_update!(self, w, mode as u32, cdf);
   }
 
@@ -903,7 +902,7 @@ impl ContextWriter<'_> {
           + usize::from(bo.0.x > 0 && self.bc.blocks.left_of(bo).pal_sz > 0);
       let bsize_ctx = bsize.width_mi_log2() + bsize.height_mi_log2() - 2;
       {
-        let cdf = &self.fc.palette_y_mode_cdfs()[bsize_ctx][ctx_luma];
+        let cdf = &self.fc.palette_y_mode_cdfs[bsize_ctx][ctx_luma];
         symbol_with_update!(self, w, enable as u32, cdf);
       }
       if let Some(pal) = palette {
@@ -912,7 +911,7 @@ impl ContextWriter<'_> {
           (crate::palette::PALETTE_MIN_SIZE..=PALETTE_MAX_SIZE).contains(&n)
         );
         {
-          let cdf = &self.fc.palette_y_size_cdf()[bsize_ctx];
+          let cdf = &self.fc.palette_y_size_cdf[bsize_ctx];
           symbol_with_update!(
             self,
             w,
@@ -932,7 +931,7 @@ impl ContextWriter<'_> {
       let uv_enable = palette_uv.is_some();
       let ctx_chroma = enable as usize;
       {
-        let cdf = &self.fc.palette_uv_mode_cdfs()[ctx_chroma];
+        let cdf = &self.fc.palette_uv_mode_cdfs[ctx_chroma];
         symbol_with_update!(self, w, uv_enable as u32, cdf);
       }
       if let Some(pal_uv) = palette_uv {
@@ -944,7 +943,7 @@ impl ContextWriter<'_> {
         // bug 2183 for why we use luma coordinates", rav1d decode_b).
         let bsize_ctx = bsize.width_mi_log2() + bsize.height_mi_log2() - 2;
         {
-          let cdf = &self.fc.palette_uv_size_cdf()[bsize_ctx];
+          let cdf = &self.fc.palette_uv_size_cdf[bsize_ctx];
           symbol_with_update!(
             self,
             w,
@@ -1135,7 +1134,7 @@ impl ContextWriter<'_> {
       ($len:literal) => {
         foreach_color_index_symbol(map, stride, rows, cols, |ctx, sym| {
           debug_assert!((sym as usize) < pal_sz);
-          let cdf = self.fc.palette_y_color_index_cdf()[sz_idx][ctx]
+          let cdf = self.fc.palette_y_color_index_cdf[sz_idx][ctx]
             .first_chunk::<$len>()
             .unwrap();
           symbol_with_update!(self, w, sym, cdf);
@@ -1176,7 +1175,7 @@ impl ContextWriter<'_> {
       ($len:literal) => {
         foreach_color_index_symbol(map, stride, rows, cols, |ctx, sym| {
           debug_assert!((sym as usize) < pal_sz);
-          let cdf = self.fc.palette_uv_color_index_cdf()[sz_idx][ctx]
+          let cdf = self.fc.palette_uv_color_index_cdf[sz_idx][ctx]
             .first_chunk::<$len>()
             .unwrap();
           symbol_with_update!(self, w, sym, cdf);
@@ -2091,7 +2090,7 @@ impl ContextWriter<'_> {
       PredictionMode::NEW_NEWMV => 7,
       _ => unreachable!(),
     };
-    symbol_with_update!(self, w, val, &self.fc.compound_mode_cdf()[ctx]);
+    symbol_with_update!(self, w, val, &self.fc.compound_mode_cdf[ctx]);
   }
 
   pub fn write_inter_mode<W: Writer>(
@@ -2099,15 +2098,15 @@ impl ContextWriter<'_> {
   ) {
     use PredictionMode::{GLOBALMV, NEARESTMV, NEWMV};
     let newmv_ctx = ctx & NEWMV_CTX_MASK;
-    let cdf = &self.fc.newmv_cdf()[newmv_ctx];
+    let cdf = &self.fc.newmv_cdf[newmv_ctx];
     symbol_with_update!(self, w, (mode != NEWMV) as u32, cdf);
     if mode != NEWMV {
       let zeromv_ctx = (ctx >> GLOBALMV_OFFSET) & GLOBALMV_CTX_MASK;
-      let cdf = &self.fc.zeromv_cdf()[zeromv_ctx];
+      let cdf = &self.fc.zeromv_cdf[zeromv_ctx];
       symbol_with_update!(self, w, (mode != GLOBALMV) as u32, cdf);
       if mode != GLOBALMV {
         let refmv_ctx = (ctx >> REFMV_OFFSET) & REFMV_CTX_MASK;
-        let cdf = &self.fc.refmv_cdf()[refmv_ctx];
+        let cdf = &self.fc.refmv_cdf[refmv_ctx];
         symbol_with_update!(self, w, (mode != NEARESTMV) as u32, cdf);
       }
     }
@@ -2117,7 +2116,7 @@ impl ContextWriter<'_> {
   pub fn write_drl_mode<W: Writer>(
     &mut self, w: &mut W, drl_mode: bool, ctx: usize,
   ) {
-    let cdf = &self.fc.drl_cdfs()[ctx];
+    let cdf = &self.fc.drl_cdfs[ctx];
     symbol_with_update!(self, w, drl_mode as u32, cdf);
   }
 
@@ -2135,7 +2134,7 @@ impl ContextWriter<'_> {
       MotionVector { row: mv.row - ref_mv.row, col: mv.col - ref_mv.col };
     let j: MvJointType = av1_get_mv_joint(diff);
 
-    let cdf = self.fc.nmv_joints_cdf();
+    let cdf = &self.fc.nmv_context.joints_cdf;
     symbol_with_update!(self, w, j as u32, cdf);
 
     if mv_joint_vertical(j) {
@@ -2164,7 +2163,7 @@ impl ContextWriter<'_> {
       self,
       w,
       cmp::min(abs, DELTA_Q_SMALL),
-      self.fc.delta_q_cdf()
+      &self.fc.delta_q_cdf
     );
 
     if abs >= DELTA_Q_SMALL {
@@ -2187,9 +2186,9 @@ impl ContextWriter<'_> {
     for (i, &delta) in deltas.iter().enumerate() {
       let abs = delta.unsigned_abs() as u32;
       let cdf = if multi {
-        &self.fc.deblock_delta_multi_cdf()[i]
+        &self.fc.deblock_delta_multi_cdf[i]
       } else {
-        self.fc.deblock_delta_cdf()
+        &self.fc.deblock_delta_cdf
       };
 
       symbol_with_update!(self, w, cmp::min(abs, DELTA_LF_SMALL), cdf);
@@ -2209,7 +2208,7 @@ impl ContextWriter<'_> {
     &mut self, w: &mut W, bo: TileBlockOffset, is_inter: bool,
   ) {
     let ctx = self.bc.intra_inter_context(bo);
-    let cdf = &self.fc.intra_inter_cdfs()[ctx];
+    let cdf = &self.fc.intra_inter_cdfs[ctx];
     symbol_with_update!(self, w, is_inter as u32, cdf);
   }
 
@@ -2259,7 +2258,7 @@ impl ContextWriter<'_> {
     );
 
     {
-      let cdf = &self.fc.txb_skip_cdf()[txs_ctx][txb_ctx.txb_skip_ctx];
+      let cdf = &self.fc.txb_skip_cdf[txs_ctx][txb_ctx.txb_skip_ctx];
       symbol_with_update!(self, w, (eob == 0) as u32, cdf);
     }
 
@@ -2329,31 +2328,31 @@ impl ContextWriter<'_> {
 
     match eob_multi_size {
       0 => {
-        let cdf = &self.fc.eob_flag_cdf16()[plane_type][eob_multi_ctx];
+        let cdf = &self.fc.eob_flag_cdf16[plane_type][eob_multi_ctx];
         symbol_with_update!(self, w, eob_pt - 1, cdf);
       }
       1 => {
-        let cdf = &self.fc.eob_flag_cdf32()[plane_type][eob_multi_ctx];
+        let cdf = &self.fc.eob_flag_cdf32[plane_type][eob_multi_ctx];
         symbol_with_update!(self, w, eob_pt - 1, cdf);
       }
       2 => {
-        let cdf = &self.fc.eob_flag_cdf64()[plane_type][eob_multi_ctx];
+        let cdf = &self.fc.eob_flag_cdf64[plane_type][eob_multi_ctx];
         symbol_with_update!(self, w, eob_pt - 1, cdf);
       }
       3 => {
-        let cdf = &self.fc.eob_flag_cdf128()[plane_type][eob_multi_ctx];
+        let cdf = &self.fc.eob_flag_cdf128[plane_type][eob_multi_ctx];
         symbol_with_update!(self, w, eob_pt - 1, cdf);
       }
       4 => {
-        let cdf = &self.fc.eob_flag_cdf256()[plane_type][eob_multi_ctx];
+        let cdf = &self.fc.eob_flag_cdf256[plane_type][eob_multi_ctx];
         symbol_with_update!(self, w, eob_pt - 1, cdf);
       }
       5 => {
-        let cdf = &self.fc.eob_flag_cdf512()[plane_type][eob_multi_ctx];
+        let cdf = &self.fc.eob_flag_cdf512[plane_type][eob_multi_ctx];
         symbol_with_update!(self, w, eob_pt - 1, cdf);
       }
       _ => {
-        let cdf = &self.fc.eob_flag_cdf1024()[plane_type][eob_multi_ctx];
+        let cdf = &self.fc.eob_flag_cdf1024[plane_type][eob_multi_ctx];
         symbol_with_update!(self, w, eob_pt - 1, cdf);
       }
     }
@@ -2364,7 +2363,7 @@ impl ContextWriter<'_> {
       let mut eob_shift = eob_offset_bits - 1;
       let mut bit: u32 = u32::from((eob_extra & (1 << eob_shift)) != 0);
       let cdf =
-        &self.fc.eob_extra_cdf()[txs_ctx][plane_type][(eob_pt - 3) as usize];
+        &self.fc.eob_extra_cdf[txs_ctx][plane_type][(eob_pt - 3) as usize];
       symbol_with_update!(self, w, bit, cdf);
       for i in 1..eob_offset_bits {
         eob_shift = eob_offset_bits - 1 - i;
@@ -2416,19 +2415,27 @@ impl ContextWriter<'_> {
       let level = v.abs();
 
       if c == usize::from(eob) - 1 {
-        symbol_with_update!(
-          self,
-          w,
-          cmp::min(u32::cast_from(level), 3) - 1,
-          &self.fc.coeff_base_eob_cdf()[txs_ctx][plane_type][coeff_ctx]
-        );
+        let sym = cmp::min(u32::cast_from(level), 3) - 1;
+        let (cdf, idx) =
+          self.fc.coeff_base_eob_mut_idx(txs_ctx, plane_type, coeff_ctx);
+        #[cfg(feature = "desync_finder")]
+        if let Some(map) = self.fc_map.as_ref() {
+          map.lookup(cdf.as_ptr() as usize);
+        }
+        self.fc_log.push_coeff_eob(idx, cdf);
+        w.symbol(sym, cdf);
+        crate::ec::update_cdf(cdf, sym);
       } else {
-        symbol_with_update!(
-          self,
-          w,
-          cmp::min(u32::cast_from(level), 3),
-          &self.fc.coeff_base_cdf()[txs_ctx][plane_type][coeff_ctx]
-        );
+        let sym = cmp::min(u32::cast_from(level), 3);
+        let (cdf, idx) =
+          self.fc.coeff_base_mut_idx(txs_ctx, plane_type, coeff_ctx);
+        #[cfg(feature = "desync_finder")]
+        if let Some(map) = self.fc_map.as_ref() {
+          map.lookup(cdf.as_ptr() as usize);
+        }
+        self.fc_log.push_coeff_base(idx, cdf);
+        w.symbol(sym, cdf);
+        crate::ec::update_cdf(cdf, sym);
       }
 
       if level > T::cast_from(NUM_BASE_LEVELS) {
@@ -2441,9 +2448,17 @@ impl ContextWriter<'_> {
             break;
           }
           let k = cmp::min(base_range - idx, T::cast_from(BR_CDF_SIZE - 1));
-          let cdf = &self.fc.coeff_br_cdf()
-            [txs_ctx.min(TxSize::TX_32X32 as usize)][plane_type][br_ctx];
-          symbol_with_update!(self, w, u32::cast_from(k), cdf);
+          let br_txs = txs_ctx.min(TxSize::TX_32X32 as usize);
+          let sym = u32::cast_from(k);
+          let (cdf, br_idx) =
+            self.fc.coeff_br_mut_idx(br_txs, plane_type, br_ctx);
+          #[cfg(feature = "desync_finder")]
+          if let Some(map) = self.fc_map.as_ref() {
+            map.lookup(cdf.as_ptr() as usize);
+          }
+          self.fc_log.push_coeff_br(br_idx, cdf);
+          w.symbol(sym, cdf);
+          crate::ec::update_cdf(cdf, sym);
           if k < T::cast_from(BR_CDF_SIZE - 1) {
             break;
           }
@@ -2467,7 +2482,7 @@ impl ContextWriter<'_> {
       let level = v.abs();
       let sign = u32::from(v < T::cast_from(0));
       if c == 0 {
-        let cdf = &self.fc.dc_sign_cdf()[plane_type][txb_ctx.dc_sign_ctx];
+        let cdf = &self.fc.dc_sign_cdf[plane_type][txb_ctx.dc_sign_ctx];
         symbol_with_update!(self, w, sign, cdf);
       } else {
         w.bit(sign as u16);

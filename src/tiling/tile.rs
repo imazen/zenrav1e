@@ -171,17 +171,6 @@ macro_rules! tile_common {
         }
       }
 
-      // Return an equivalent Tile with origin homed to 0,0.  Data
-      // slice is not moved (0,0 points to the same pixel previously
-      // pointed to by old x,y).
-      #[inline(always)]
-      pub fn home(self) -> Self {
-        let [p0, p1, p2] = self.planes;
-        Self {
-          planes: [p0.home(), p1.home(), p2.home()],
-        }
-      }
-
       // Return a copy of this tile's contents in a new backing frame.
       #[inline(always)]
       pub(crate) fn scratch_copy(&self) -> Frame<T> {
@@ -200,7 +189,26 @@ macro_rules! tile_common {
 tile_common!(Tile, PlaneRegion, iter);
 tile_common!(TileMut, PlaneRegionMut, iter_mut, mut);
 
+impl<T: Pixel> Tile<'_, T> {
+  #[inline(always)]
+  pub fn home(&self) -> Self {
+    Self {
+      planes: [
+        self.planes[0].home(),
+        self.planes[1].home(),
+        self.planes[2].home(),
+      ],
+    }
+  }
+}
+
 impl<T: Pixel> TileMut<'_, T> {
+  #[inline(always)]
+  pub fn home(self) -> Self {
+    let [p0, p1, p2] = self.planes;
+    Self { planes: [p0.home(), p1.home(), p2.home()] }
+  }
+
   #[inline(always)]
   pub fn as_const(&self) -> Tile<'_, T> {
     Tile {

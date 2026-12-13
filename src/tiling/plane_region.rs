@@ -177,7 +177,13 @@ macro_rules! plane_region_common {
       pub(crate) fn from_tile_scratch(
         data: &'a $($opt_mut)? [T], cfg: &'a PlaneConfig, rect: Rect,
       ) -> Self {
-        if cfg.width == 0 || cfg.height == 0 || rect.width == 0 || rect.height == 0 {
+        if data.is_empty()
+          || cfg.stride == 0
+          || cfg.width == 0
+          || cfg.height == 0
+          || rect.width == 0
+          || rect.height == 0
+        {
           return Self::empty(cfg);
         }
         let span = (rect.height - 1) * cfg.stride + rect.width;
@@ -227,10 +233,15 @@ macro_rules! plane_region_common {
       }
 
       pub fn vert_windows(&self, h: usize) -> VertWindows<'_, T> {
+        let remaining = if h == 0 || self.data.is_empty() {
+          0
+        } else {
+          (self.rect.height as isize - h as isize + 1).max(0) as usize
+        };
         VertWindows {
           data: self.data,
           plane_cfg: self.plane_cfg,
-          remaining: (self.rect.height as isize - h as isize + 1).max(0) as usize,
+          remaining,
           output_rect: Rect {
             x: self.rect.x,
             y: self.rect.y,
@@ -241,10 +252,15 @@ macro_rules! plane_region_common {
       }
 
       pub fn horz_windows(&self, w: usize) -> HorzWindows<'_, T> {
+        let remaining = if w == 0 || self.data.is_empty() {
+          0
+        } else {
+          (self.rect.width as isize - w as isize + 1).max(0) as usize
+        };
         HorzWindows {
           data: self.data,
           plane_cfg: self.plane_cfg,
-          remaining: (self.rect.width as isize - w as isize + 1).max(0) as usize,
+          remaining,
           output_rect: Rect {
             x: self.rect.x,
             y: self.rect.y,
@@ -294,12 +310,18 @@ macro_rules! plane_region_common {
           self.rect.width,
           self.rect.height,
         );
-        assert!(rect.x >= 0 && rect.x as usize <= self.rect.width);
-        assert!(rect.y >= 0 && rect.y as usize <= self.rect.height);
+        assert!(rect.x >= 0);
+        assert!(rect.y >= 0);
+        let rx = rect.x as usize;
+        let ry = rect.y as usize;
+        assert!(
+          rx.saturating_add(rect.width) <= self.rect.width
+            && ry.saturating_add(rect.height) <= self.rect.height
+        );
         let data = if rect.width == 0 || rect.height == 0 {
           &[]
         } else {
-          let start = rect.y as usize * self.plane_cfg.stride + rect.x as usize;
+          let start = ry * self.plane_cfg.stride + rx;
           let span = (rect.height - 1) * self.plane_cfg.stride + rect.width;
           &self.data[start..start + span]
         };
@@ -313,25 +335,6 @@ macro_rules! plane_region_common {
           data,
           plane_cfg: self.plane_cfg,
           rect: absolute_rect,
-        }
-      }
-
-      // Return an equivalent PlaneRegion with origin homed to 0,0.  Data
-      // slice is not moved (0,0 points to the same pixel previously
-      // pointed to by old x,y).
-      #[inline(always)]
-      pub fn home(self) -> Self {
-        let home_rect = Rect {
-          x: 0,
-          y: 0,
-          width: self.rect.width,
-          height: self.rect.height,
-        };
-
-        Self {
-          data: self.data,
-          plane_cfg: self.plane_cfg,
-          rect: home_rect,
         }
       }
 
@@ -468,12 +471,18 @@ impl<T: Pixel> PlaneRegionMut<'_, T> {
       self.rect.width,
       self.rect.height,
     );
-    assert!(rect.x >= 0 && rect.x as usize <= self.rect.width);
-    assert!(rect.y >= 0 && rect.y as usize <= self.rect.height);
+    assert!(rect.x >= 0);
+    assert!(rect.y >= 0);
+    let rx = rect.x as usize;
+    let ry = rect.y as usize;
+    assert!(
+      rx.saturating_add(rect.width) <= self.rect.width
+        && ry.saturating_add(rect.height) <= self.rect.height
+    );
     let data = if rect.width == 0 || rect.height == 0 {
       &mut []
     } else {
-      let start = rect.y as usize * self.plane_cfg.stride + rect.x as usize;
+      let start = ry * self.plane_cfg.stride + rx;
       let span = (rect.height - 1) * self.plane_cfg.stride + rect.width;
       &mut self.data[start..start + span]
     };
@@ -486,9 +495,27 @@ impl<T: Pixel> PlaneRegionMut<'_, T> {
     PlaneRegionMut { data, plane_cfg: self.plane_cfg, rect: absolute_rect }
   }
 
+  /// Return an equivalent `PlaneRegionMut` with origin homed to 0,0.
+  #[inline(always)]
+  pub fn home(self) -> Self {
+    let home_rect =
+      Rect { x: 0, y: 0, width: self.rect.width, height: self.rect.height };
+    Self { data: self.data, plane_cfg: self.plane_cfg, rect: home_rect }
+  }
+
   #[inline(always)]
   pub fn as_const(&self) -> PlaneRegion<'_, T> {
     PlaneRegion { data: self.data, plane_cfg: self.plane_cfg, rect: self.rect }
+  }
+}
+
+impl<T: Pixel> PlaneRegion<'_, T> {
+  /// Return an equivalent `PlaneRegion` with origin homed to 0,0.
+  #[inline(always)]
+  pub fn home(&self) -> Self {
+    let home_rect =
+      Rect { x: 0, y: 0, width: self.rect.width, height: self.rect.height };
+    Self { data: self.data, plane_cfg: self.plane_cfg, rect: home_rect }
   }
 }
 
@@ -783,4 +810,44 @@ fn frame_block_offset() {
       pr.subregion(Area::BlockStartingAt { bo }).frame_block_offset()
     );
   }
+}
+
+#[test]
+fn windows_zero_yields_empty() {
+  let p = Plane::<u8>::new(16, 4, 0, 0, 0, 0);
+  let pr = PlaneRegion::new(&p, Rect { x: 0, y: 0, width: 8, height: 3 });
+  assert_eq!(pr.vert_windows(0).len(), 0);
+  assert_eq!(pr.vert_windows(0).count(), 0);
+  assert_eq!(pr.horz_windows(0).len(), 0);
+  assert_eq!(pr.horz_windows(0).count(), 0);
+  let empty = PlaneRegion::<u8>::empty(&p.cfg);
+  assert_eq!(empty.vert_windows(1).count(), 0);
+  assert_eq!(empty.horz_windows(1).count(), 0);
+}
+
+#[test]
+#[should_panic]
+fn subregion_rejects_exceeding_parent_width() {
+  let p = Plane::<u8>::new(16, 4, 0, 0, 0, 0);
+  let pr = PlaneRegion::new(&p, Rect { x: 0, y: 0, width: 8, height: 2 });
+  let _ = pr.subregion(Area::Rect { x: 0, y: 0, width: 9, height: 1 });
+}
+
+#[test]
+#[should_panic]
+fn subregion_mut_rejects_exceeding_parent_width() {
+  let mut p = Plane::<u8>::new(16, 4, 0, 0, 0, 0);
+  let mut pr =
+    PlaneRegionMut::new(&mut p, Rect { x: 0, y: 0, width: 8, height: 2 });
+  let _ = pr.subregion_mut(Area::Rect { x: 0, y: 0, width: 9, height: 1 });
+}
+
+#[test]
+fn plane_region_home_borrows_const() {
+  let p = Plane::<u8>::new(16, 16, 0, 0, 0, 0);
+  let pr = PlaneRegion::new(&p, Rect { x: 4, y: 4, width: 8, height: 8 });
+  let h1 = pr.home();
+  let h2 = pr.home();
+  assert_eq!(*h1.rect(), Rect { x: 0, y: 0, width: 8, height: 8 });
+  assert_eq!(*h2.rect(), Rect { x: 0, y: 0, width: 8, height: 8 });
 }

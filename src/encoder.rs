@@ -5358,17 +5358,43 @@ fn encode_tile_group<T: Pixel>(
   // dynamic allocation: once per frame
   let mut cdfs = vec![*initial_cdf; ti.tile_count()];
 
+  let mut tile_me_refs = [false; REF_FRAMES];
+  if fi.frame_type.has_inter() {
+    for &rf in inter_cfg.allowed_ref_frames() {
+      tile_me_refs[rf.to_index()] = true;
+    }
+  }
+  let tile_access = crate::tiling::TileAccess {
+    rec: true,
+    blocks: true,
+    restoration: true,
+    me_stats: tile_me_refs,
+  };
+
   let (raw_tiles, stats): (Vec<_>, Vec<_>) = ti
-    .par_map_tiles_mut(fs, &mut blocks, cdfs.iter_mut(), |mut ctx, cdf| {
-      #[cfg(feature = "stop")]
-      {
-        encode_tile(fi, &mut ctx.ts, cdf, &mut ctx.tb, inter_cfg, frame_pulse)
-      }
-      #[cfg(not(feature = "stop"))]
-      {
-        encode_tile(fi, &mut ctx.ts, cdf, &mut ctx.tb, inter_cfg)
-      }
-    })
+    .par_map_tiles_with_access_mut(
+      fs,
+      &mut blocks,
+      tile_access,
+      cdfs.iter_mut(),
+      |mut ctx, cdf| {
+        #[cfg(feature = "stop")]
+        {
+          encode_tile(
+            fi,
+            &mut ctx.ts,
+            cdf,
+            &mut ctx.tb,
+            inter_cfg,
+            frame_pulse,
+          )
+        }
+        #[cfg(not(feature = "stop"))]
+        {
+          encode_tile(fi, &mut ctx.ts, cdf, &mut ctx.tb, inter_cfg)
+        }
+      },
+    )
     .into_iter()
     .collect::<Result<Vec<_>, _>>()?
     .into_iter()

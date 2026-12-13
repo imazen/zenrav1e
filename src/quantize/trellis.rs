@@ -430,7 +430,7 @@ pub fn optimize<T: Coefficient>(
     // 0 — both sides share the same (neighbor-dependent) context, the
     // delta is 1-3 bits, second-order vs the coefficient mass being
     // priced; the neighbor context is not derivable from within one TU.
-    let skip_cdf = &fc.txb_skip_cdf()[txs_ctx][0];
+    let skip_cdf = &fc.txb_skip_cdf[txs_ctx][0];
     let rate_coded = estimate_block_coeff_rate(
       qcoeffs, final_eob, tx_size, tx_type, fc, plane_type,
     ) + cdf_rate(0, skip_cdf);
@@ -582,11 +582,11 @@ fn coeff_rate(
   if is_eob {
     // EOB coefficient: symbol = min(level, 3) - 1, 3 symbols (0,1,2).
     let sym = level.min(3) - 1;
-    rate += cdf_rate(sym, &fc.coeff_base_eob_cdf()[txs_ctx][plane_type][ctx]);
+    rate += cdf_rate(sym, &fc.coeff_base_eob_cdf[txs_ctx][plane_type][ctx]);
   } else {
     // Non-EOB: symbol = min(level, 3), 4 symbols (0,1,2,3).
     let sym = level.min(3);
-    rate += cdf_rate(sym, &fc.coeff_base_cdf()[txs_ctx][plane_type][ctx]);
+    rate += cdf_rate(sym, &fc.coeff_base_cdf[txs_ctx][plane_type][ctx]);
   }
 
   // Sign bit (AC signs are raw bits; DC uses CDF but ~1 bit either way).
@@ -597,7 +597,7 @@ fn coeff_rate(
   // Base range coding for levels above NUM_BASE_LEVELS (2).
   if level > NUM_BASE_LEVELS as u32 {
     let base_range = level - 1 - NUM_BASE_LEVELS as u32;
-    let br_cdf = &fc.coeff_br_cdf()[txs_ctx.min(TxSize::TX_32X32 as usize)]
+    let br_cdf = &fc.coeff_br_cdf[txs_ctx.min(TxSize::TX_32X32 as usize)]
       [plane_type][br_ctx];
     let mut idx = 0u32;
 
@@ -640,13 +640,13 @@ fn eob_position_rate(
 
   let eob_sym = eob_pt - 1;
   let mut rate = match eob_multi_size {
-    0 => cdf_rate(eob_sym, &fc.eob_flag_cdf16()[plane_type][eob_multi_ctx]),
-    1 => cdf_rate(eob_sym, &fc.eob_flag_cdf32()[plane_type][eob_multi_ctx]),
-    2 => cdf_rate(eob_sym, &fc.eob_flag_cdf64()[plane_type][eob_multi_ctx]),
-    3 => cdf_rate(eob_sym, &fc.eob_flag_cdf128()[plane_type][eob_multi_ctx]),
-    4 => cdf_rate(eob_sym, &fc.eob_flag_cdf256()[plane_type][eob_multi_ctx]),
-    5 => cdf_rate(eob_sym, &fc.eob_flag_cdf512()[plane_type][eob_multi_ctx]),
-    _ => cdf_rate(eob_sym, &fc.eob_flag_cdf1024()[plane_type][eob_multi_ctx]),
+    0 => cdf_rate(eob_sym, &fc.eob_flag_cdf16[plane_type][eob_multi_ctx]),
+    1 => cdf_rate(eob_sym, &fc.eob_flag_cdf32[plane_type][eob_multi_ctx]),
+    2 => cdf_rate(eob_sym, &fc.eob_flag_cdf64[plane_type][eob_multi_ctx]),
+    3 => cdf_rate(eob_sym, &fc.eob_flag_cdf128[plane_type][eob_multi_ctx]),
+    4 => cdf_rate(eob_sym, &fc.eob_flag_cdf256[plane_type][eob_multi_ctx]),
+    5 => cdf_rate(eob_sym, &fc.eob_flag_cdf512[plane_type][eob_multi_ctx]),
+    _ => cdf_rate(eob_sym, &fc.eob_flag_cdf1024[plane_type][eob_multi_ctx]),
   };
 
   // Extra bits for EOB offset within the group.
@@ -657,7 +657,7 @@ fn eob_position_rate(
     let bit = (eob_extra >> eob_shift) & 1;
     rate += cdf_rate(
       bit,
-      &fc.eob_extra_cdf()[txs_ctx][plane_type][(eob_pt - 3) as usize],
+      &fc.eob_extra_cdf[txs_ctx][plane_type][(eob_pt - 3) as usize],
     );
     // Remaining bits are raw (1 bit each).
     rate += (eob_offset_bits - 1) as f64;

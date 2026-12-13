@@ -15,417 +15,106 @@ pub const CDF_LEN_MAX: usize = 16;
 
 #[derive(Clone)]
 pub struct CDFContextCheckpoint {
+  coeff_base: usize,
+  coeff_br: usize,
+  coeff_eob: usize,
   small: usize,
   large: usize,
 }
 
 #[derive(Clone, Copy)]
+#[repr(C)]
 pub struct CDFContext {
-  data: [u16; CDF_TOTAL_WORDS],
-}
+  pub comp_bwd_ref_cdf: [[[u16; 2]; BWD_REFS - 1]; REF_CONTEXTS],
+  pub comp_mode_cdf: [[u16; 2]; COMP_INTER_CONTEXTS],
+  pub comp_ref_cdf: [[[u16; 2]; FWD_REFS - 1]; REF_CONTEXTS],
+  pub comp_ref_type_cdf: [[u16; 2]; COMP_REF_TYPE_CONTEXTS],
+  pub dc_sign_cdf: [[[u16; 2]; DC_SIGN_CONTEXTS]; PLANE_TYPES],
+  pub drl_cdfs: [[u16; 2]; DRL_MODE_CONTEXTS],
+  pub eob_extra_cdf:
+    [[[[u16; 2]; EOB_COEF_CONTEXTS]; PLANE_TYPES]; TxSize::TX_SIZES],
+  pub filter_intra_cdfs: [[u16; 2]; BlockSize::BLOCK_SIZES_ALL],
+  pub filter_intra_mode_cdf:
+    [u16; FilterIntraMode::FILTER_INTRA_MODES as usize],
+  pub intra_inter_cdfs: [[u16; 2]; INTRA_INTER_CONTEXTS],
+  pub intrabc_cdf: [u16; 2],
+  pub lrf_sgrproj_cdf: [u16; 2],
+  pub lrf_wiener_cdf: [u16; 2],
+  pub newmv_cdf: [[u16; 2]; NEWMV_MODE_CONTEXTS],
+  pub palette_uv_mode_cdfs: [[u16; 2]; PALETTE_UV_MODE_CONTEXTS],
+  pub palette_y_mode_cdfs:
+    [[[u16; 2]; PALETTE_Y_MODE_CONTEXTS]; PALETTE_BSIZE_CTXS],
+  pub refmv_cdf: [[u16; 2]; REFMV_MODE_CONTEXTS],
+  pub single_ref_cdfs: [[[u16; 2]; SINGLE_REFS - 1]; REF_CONTEXTS],
+  pub skip_cdfs: [[u16; 2]; SKIP_CONTEXTS],
+  pub txb_skip_cdf: [[[u16; 2]; TXB_SKIP_CONTEXTS]; TxSize::TX_SIZES],
+  pub txfm_partition_cdf: [[u16; 2]; TXFM_PARTITION_CONTEXTS],
+  pub zeromv_cdf: [[u16; 2]; GLOBALMV_MODE_CONTEXTS],
+  pub tx_size_8x8_cdf: [[u16; MAX_TX_DEPTH]; TX_SIZE_CONTEXTS],
+  pub inter_tx_3_cdf: [[u16; 2]; TX_SIZE_SQR_CONTEXTS],
 
-pub struct NmvComponentView<'a> {
-  data: &'a [u16; NMV_COMP_WORDS],
-}
+  pub coeff_base_eob_cdf:
+    [[[[u16; 3]; SIG_COEF_CONTEXTS_EOB]; PLANE_TYPES]; TxSize::TX_SIZES],
+  pub lrf_switchable_cdf: [u16; 3],
+  pub tx_size_cdf: [[[u16; MAX_TX_DEPTH + 1]; TX_SIZE_CONTEXTS]; BIG_TX_CATS],
 
-impl<'a> NmvComponentView<'a> {
-  #[inline(always)]
-  pub fn sign_cdf(&self) -> &[u16; 2] {
-    self.data[NMV_SIGN_OFF..NMV_SIGN_OFF + 2].first_chunk::<2>().unwrap()
-  }
-  #[inline(always)]
-  pub fn class0_hp_cdf(&self) -> &[u16; 2] {
-    self.data[NMV_CLASS0_HP_OFF..NMV_CLASS0_HP_OFF + 2]
-      .first_chunk::<2>()
-      .unwrap()
-  }
-  #[inline(always)]
-  pub fn hp_cdf(&self) -> &[u16; 2] {
-    self.data[NMV_HP_OFF..NMV_HP_OFF + 2].first_chunk::<2>().unwrap()
-  }
-  #[inline(always)]
-  pub fn class0_cdf(&self) -> &[u16; CLASS0_SIZE] {
-    self.data[NMV_CLASS0_OFF..NMV_CLASS0_OFF + CLASS0_SIZE]
-      .first_chunk::<CLASS0_SIZE>()
-      .unwrap()
-  }
-  #[inline(always)]
-  pub fn bits_cdf(&self) -> &[[u16; 2]] {
-    self.data[NMV_BITS_OFF..NMV_BITS_OFF + 2 * MV_OFFSET_BITS]
-      .as_chunks::<2>()
-      .0
-  }
-  #[inline(always)]
-  pub fn class0_fp_cdf(&self) -> &[[u16; MV_FP_SIZE]] {
-    self.data[NMV_CLASS0_FP_OFF..NMV_CLASS0_FP_OFF + MV_FP_SIZE * CLASS0_SIZE]
-      .as_chunks::<MV_FP_SIZE>()
-      .0
-  }
-  #[inline(always)]
-  pub fn fp_cdf(&self) -> &[u16; MV_FP_SIZE] {
-    self.data[NMV_FP_OFF..NMV_FP_OFF + MV_FP_SIZE]
-      .first_chunk::<MV_FP_SIZE>()
-      .unwrap()
-  }
-  #[inline(always)]
-  pub fn classes_cdf(&self) -> &[u16; MV_CLASSES] {
-    self.data[NMV_CLASSES_OFF..NMV_CLASSES_OFF + MV_CLASSES]
-      .first_chunk::<MV_CLASSES>()
-      .unwrap()
-  }
-}
+  pub coeff_base_cdf:
+    [[[[u16; 4]; SIG_COEF_CONTEXTS]; PLANE_TYPES]; TxSize::TX_SIZES],
+  pub coeff_br_cdf:
+    [[[[u16; BR_CDF_SIZE]; LEVEL_CONTEXTS]; PLANE_TYPES]; TxSize::TX_SIZES],
+  pub deblock_delta_cdf: [u16; DELTA_LF_PROBS + 1],
+  pub deblock_delta_multi_cdf: [[u16; DELTA_LF_PROBS + 1]; FRAME_LF_COUNT],
+  pub delta_q_cdf: [u16; DELTA_Q_PROBS + 1],
+  pub partition_w8_cdf: [[u16; 4]; PARTITION_TYPES],
 
-const NMV_SIGN_OFF: usize = 0;
-const NMV_CLASS0_HP_OFF: usize = NMV_SIGN_OFF + 2;
-const NMV_HP_OFF: usize = NMV_CLASS0_HP_OFF + 2;
-const NMV_CLASS0_OFF: usize = NMV_HP_OFF + 2;
-const NMV_BITS_OFF: usize = NMV_CLASS0_OFF + CLASS0_SIZE;
-const NMV_CLASS0_FP_OFF: usize = NMV_BITS_OFF + 2 * MV_OFFSET_BITS;
-const NMV_FP_OFF: usize = NMV_CLASS0_FP_OFF + MV_FP_SIZE * CLASS0_SIZE;
-const NMV_CLASSES_OFF: usize = NMV_FP_OFF + MV_FP_SIZE;
-const NMV_COMP_WORDS: usize = NMV_CLASSES_OFF + MV_CLASSES;
-const NMV_TOTAL_WORDS: usize = MV_JOINTS + 2 * NMV_COMP_WORDS;
+  pub eob_flag_cdf16: [[[u16; 5]; 2]; PLANE_TYPES],
+  pub intra_tx_2_cdf: [[[u16; 5]; INTRA_MODES]; TX_SIZE_SQR_CONTEXTS],
 
-macro_rules! cdf_layout {
-  (
-    $(
-      $name:ident : $dim:tt [ $($d:expr),+ ] = $init:expr;
-    )*
-  ) => {
-    mod cdf_offsets {
-      use super::*;
-      cdf_layout!(@offsets 0usize; $($name : [ $($d),+ ];)*);
-      pub const NMV_CONTEXT_START: usize = cdf_layout!(@sum 0usize; $($name : [ $($d),+ ];)*);
-      pub const TOTAL_WORDS: usize = NMV_CONTEXT_START + NMV_TOTAL_WORDS;
-    }
+  pub eob_flag_cdf32: [[[u16; 6]; 2]; PLANE_TYPES],
 
-    const CDF_TOTAL_WORDS: usize = cdf_offsets::TOTAL_WORDS;
+  pub angle_delta_cdf: [[u16; 2 * MAX_ANGLE_DELTA + 1]; DIRECTIONAL_MODES],
+  pub eob_flag_cdf64: [[[u16; 7]; 2]; PLANE_TYPES],
+  pub intra_tx_1_cdf: [[[u16; 7]; INTRA_MODES]; TX_SIZE_SQR_CONTEXTS],
+  pub palette_y_size_cdf:
+    [[u16; PaletteSize::PALETTE_SIZES as usize]; PALETTE_BSIZE_CTXS],
+  pub palette_uv_size_cdf:
+    [[u16; PaletteSize::PALETTE_SIZES as usize]; PALETTE_BSIZE_CTXS],
 
-    impl CDFContext {
-      $(
-        cdf_layout!(@getter $name, $dim, $($d),+);
-      )*
+  // Color-index CDFs: the used alphabet is the palette size (2..=8), i.e.
+  // only the first `size` entries of each row (count slot at `size - 1`);
+  // the writers take fixed-size sub-array views per palette size.
+  pub palette_y_color_index_cdf: [[[u16; PaletteColor::PALETTE_COLORS as usize];
+    PALETTE_COLOR_INDEX_CONTEXTS];
+    PaletteSize::PALETTE_SIZES as usize],
+  pub palette_uv_color_index_cdf:
+    [[[u16; PaletteColor::PALETTE_COLORS as usize];
+      PALETTE_COLOR_INDEX_CONTEXTS]; PaletteSize::PALETTE_SIZES as usize],
 
-      #[inline(always)]
-      pub fn nmv_joints_cdf(&self) -> &[u16; MV_JOINTS] {
-        self.data[cdf_offsets::NMV_CONTEXT_START
-          ..cdf_offsets::NMV_CONTEXT_START + MV_JOINTS]
-          .first_chunk::<MV_JOINTS>()
-          .unwrap()
-      }
+  pub cfl_sign_cdf: [u16; CFL_JOINT_SIGNS],
+  pub compound_mode_cdf: [[u16; INTER_COMPOUND_MODES]; INTER_MODE_CONTEXTS],
+  pub eob_flag_cdf128: [[[u16; 8]; 2]; PLANE_TYPES],
+  pub spatial_segmentation_cdfs: [[u16; 8]; 3],
+  pub partition_w128_cdf: [[u16; 8]; PARTITION_TYPES],
 
-      #[inline(always)]
-      pub fn nmv_comp(&self, axis: usize) -> NmvComponentView<'_> {
-        let start = cdf_offsets::NMV_CONTEXT_START + MV_JOINTS + axis * NMV_COMP_WORDS;
-        NmvComponentView {
-          data: self.data[start..start + NMV_COMP_WORDS]
-            .first_chunk::<NMV_COMP_WORDS>()
-            .unwrap(),
-        }
-      }
+  pub eob_flag_cdf256: [[[u16; 9]; 2]; PLANE_TYPES],
 
-      pub fn new(quantizer: u8) -> CDFContext {
-        let qctx = match quantizer {
-          0..=20 => 0,
-          21..=60 => 1,
-          61..=120 => 2,
-          _ => 3,
-        };
-        let _ = qctx;
-        let mut data = [0u16; CDF_TOTAL_WORDS];
-        $(
-          cdf_layout!(@init data, $name, $dim, $init(qctx));
-        )*
-        {
-          let base = cdf_offsets::NMV_CONTEXT_START;
-          data[base..base + MV_JOINTS]
-            .copy_from_slice(&default_nmv_context.joints_cdf);
-          for axis in 0..2 {
-            let cb = base + MV_JOINTS + axis * NMV_COMP_WORDS;
-            let c = &default_nmv_context.comps[axis];
-            data[cb + NMV_SIGN_OFF..cb + NMV_SIGN_OFF + 2]
-              .copy_from_slice(&c.sign_cdf);
-            data[cb + NMV_CLASS0_HP_OFF..cb + NMV_CLASS0_HP_OFF + 2]
-              .copy_from_slice(&c.class0_hp_cdf);
-            data[cb + NMV_HP_OFF..cb + NMV_HP_OFF + 2]
-              .copy_from_slice(&c.hp_cdf);
-            data[cb + NMV_CLASS0_OFF..cb + NMV_CLASS0_OFF + CLASS0_SIZE]
-              .copy_from_slice(&c.class0_cdf);
-            data[cb + NMV_BITS_OFF..cb + NMV_BITS_OFF + 2 * MV_OFFSET_BITS]
-              .copy_from_slice(c.bits_cdf.as_flattened());
-            data[cb + NMV_CLASS0_FP_OFF
-              ..cb + NMV_CLASS0_FP_OFF + MV_FP_SIZE * CLASS0_SIZE]
-              .copy_from_slice(c.class0_fp_cdf.as_flattened());
-            data[cb + NMV_FP_OFF..cb + NMV_FP_OFF + MV_FP_SIZE]
-              .copy_from_slice(&c.fp_cdf);
-            data[cb + NMV_CLASSES_OFF..cb + NMV_CLASSES_OFF + MV_CLASSES]
-              .copy_from_slice(&c.classes_cdf);
-          }
-        }
-        CDFContext { data }
-      }
+  pub eob_flag_cdf512: [[[u16; 10]; 2]; PLANE_TYPES],
+  pub partition_cdf: [[u16; EXT_PARTITION_TYPES]; 3 * PARTITION_TYPES],
 
-      pub fn reset_counts(&mut self) {
-        $(
-          cdf_layout!(@reset self.data, $name, $($d),+);
-        )*
-        // The color-index CDFs use a per-palette-size partial alphabet: for
-        // palette size index `i` (palette size `i + 2`) the adaptation count
-        // lives at `[i + 1]`, not at the row's last slot. Mirrors rav1d's
-        // frame-end `update_cdf_2d!(5, k + 1, color_map[l][k])`.
-        for (start, len) in [
-          (
-            cdf_offsets::palette_y_color_index_cdf::START,
-            cdf_offsets::palette_y_color_index_cdf::LEN,
-          ),
-          (
-            cdf_offsets::palette_uv_color_index_cdf::START,
-            cdf_offsets::palette_uv_color_index_cdf::LEN,
-          ),
-        ] {
-          let rows = PaletteColor::PALETTE_COLORS as usize;
-          let ctxs = PALETTE_COLOR_INDEX_CONTEXTS;
-          for (i, per_size) in
-            self.data[start..start + len].chunks_exact_mut(ctxs * rows).enumerate()
-          {
-            for cdf in per_size.chunks_exact_mut(rows) {
-              cdf[i + 1] = 0;
-            }
-          }
-        }
-        {
-          let base = cdf_offsets::NMV_CONTEXT_START;
-          self.data[base + MV_JOINTS - 1] = 0;
-          for axis in 0..2 {
-            let cb = base + MV_JOINTS + axis * NMV_COMP_WORDS;
-            self.data[cb + NMV_SIGN_OFF + 1] = 0;
-            self.data[cb + NMV_CLASS0_HP_OFF + 1] = 0;
-            self.data[cb + NMV_HP_OFF + 1] = 0;
-            self.data[cb + NMV_CLASS0_OFF + CLASS0_SIZE - 1] = 0;
-            for chunk in self.data
-              [cb + NMV_BITS_OFF..cb + NMV_BITS_OFF + 2 * MV_OFFSET_BITS]
-              .chunks_exact_mut(2)
-            {
-              chunk[1] = 0;
-            }
-            for chunk in self.data[cb + NMV_CLASS0_FP_OFF
-              ..cb + NMV_CLASS0_FP_OFF + MV_FP_SIZE * CLASS0_SIZE]
-              .chunks_exact_mut(MV_FP_SIZE)
-            {
-              chunk[MV_FP_SIZE - 1] = 0;
-            }
-            self.data[cb + NMV_FP_OFF + MV_FP_SIZE - 1] = 0;
-            self.data[cb + NMV_CLASSES_OFF + MV_CLASSES - 1] = 0;
-          }
-        }
-      }
+  pub eob_flag_cdf1024: [[[u16; 11]; 2]; PLANE_TYPES],
 
-      /// # Panics
-      ///
-      /// - Never panics; all ranges are statically derived from layout offsets.
-      pub fn build_map(&self) -> Vec<(&'static str, usize, usize)> {
-        let base = self.data.as_ptr() as usize;
-        vec![
-          $(
-            (
-              stringify!($name),
-              base + cdf_offsets::$name::START * 2,
-              base + (cdf_offsets::$name::START + cdf_offsets::$name::LEN) * 2,
-            ),
-          )*
-          (
-            "nmv_context",
-            base + cdf_offsets::NMV_CONTEXT_START * 2,
-            base + (cdf_offsets::NMV_CONTEXT_START + NMV_TOTAL_WORDS) * 2,
-          ),
-        ]
-      }
-    }
-  };
+  pub inter_tx_2_cdf: [[u16; 12]; TX_SIZE_SQR_CONTEXTS],
 
-  (@offsets $cur:expr;) => {};
-  (@offsets $cur:expr; $name:ident : [ $($d:expr),+ ]; $($rest:tt)*) => {
-    pub mod $name {
-      #[allow(unused_imports)]
-      use super::*;
-      pub const START: usize = $cur;
-      pub const LEN: usize = 1usize $(* ($d))+;
-    }
-    cdf_layout!(@offsets $cur + $name::LEN; $($rest)*);
-  };
+  pub kf_y_cdf: [[[u16; INTRA_MODES]; KF_MODE_CONTEXTS]; KF_MODE_CONTEXTS],
+  pub y_mode_cdf: [[u16; INTRA_MODES]; BLOCK_SIZE_GROUPS],
+  pub uv_mode_cdf: [[u16; INTRA_MODES]; INTRA_MODES],
 
-  (@sum $cur:expr;) => { $cur };
-  (@sum $cur:expr; $name:ident : [ $($d:expr),+ ]; $($rest:tt)*) => {
-    cdf_layout!(@sum $cur + (1usize $(* ($d))+); $($rest)*)
-  };
+  pub uv_mode_cfl_cdf: [[u16; UV_INTRA_MODES]; INTRA_MODES],
 
-  (@getter $name:ident, d1, $d0:expr) => {
-    #[inline(always)]
-    pub fn $name(&self) -> &[u16; $d0] {
-      self.data[cdf_offsets::$name::START
-        ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-        .first_chunk::<{$d0}>()
-        .unwrap()
-    }
-  };
-  (@getter $name:ident, d2, $d1:expr, $d0:expr) => {
-    #[inline(always)]
-    pub fn $name(&self) -> &[[u16; $d0]] {
-      self.data[cdf_offsets::$name::START
-        ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-        .as_chunks::<{$d0}>()
-        .0
-    }
-  };
-  (@getter $name:ident, d3, $d2:expr, $d1:expr, $d0:expr) => {
-    #[inline(always)]
-    pub fn $name(&self) -> &[[[u16; $d0]; $d1]] {
-      self.data[cdf_offsets::$name::START
-        ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-        .as_chunks::<{$d0}>()
-        .0
-        .as_chunks::<{$d1}>()
-        .0
-    }
-  };
-  (@getter $name:ident, d4, $d3:expr, $d2:expr, $d1:expr, $d0:expr) => {
-    #[inline(always)]
-    pub fn $name(&self) -> &[[[[u16; $d0]; $d1]; $d2]] {
-      self.data[cdf_offsets::$name::START
-        ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-        .as_chunks::<{$d0}>()
-        .0
-        .as_chunks::<{$d1}>()
-        .0
-        .as_chunks::<{$d2}>()
-        .0
-    }
-  };
+  pub cfl_alpha_cdf: [[u16; CFL_ALPHABET_SIZE]; CFL_ALPHA_CONTEXTS],
+  pub inter_tx_1_cdf: [[u16; TX_TYPES]; TX_SIZE_SQR_CONTEXTS],
 
-  (@init $data:ident, $name:ident, d1, $val:expr) => {
-    $data[cdf_offsets::$name::START
-      ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-      .copy_from_slice(&($val));
-  };
-  (@init $data:ident, $name:ident, d2, $val:expr) => {
-    $data[cdf_offsets::$name::START
-      ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-      .copy_from_slice(($val).as_flattened());
-  };
-  (@init $data:ident, $name:ident, d3, $val:expr) => {
-    $data[cdf_offsets::$name::START
-      ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-      .copy_from_slice(($val).as_flattened().as_flattened());
-  };
-  (@init $data:ident, $name:ident, d4, $val:expr) => {
-    $data[cdf_offsets::$name::START
-      ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-      .copy_from_slice(($val).as_flattened().as_flattened().as_flattened());
-  };
-
-  (@reset $data:expr, $name:ident, $d0:expr) => {
-    $data[cdf_offsets::$name::START + ($d0) - 1] = 0;
-  };
-  (@reset $data:expr, $name:ident, $d1:expr, $d0:expr) => {
-    for row in $data[cdf_offsets::$name::START
-      ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-      .chunks_exact_mut($d0)
-    {
-      row[($d0) - 1] = 0;
-    }
-  };
-  (@reset $data:expr, $name:ident, $d2:expr, $d1:expr, $d0:expr) => {
-    for row in $data[cdf_offsets::$name::START
-      ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-      .chunks_exact_mut($d0)
-    {
-      row[($d0) - 1] = 0;
-    }
-  };
-  (@reset $data:expr, $name:ident, $d3:expr, $d2:expr, $d1:expr, $d0:expr) => {
-    for row in $data[cdf_offsets::$name::START
-      ..cdf_offsets::$name::START + cdf_offsets::$name::LEN]
-      .chunks_exact_mut($d0)
-    {
-      row[($d0) - 1] = 0;
-    }
-  };
-}
-
-cdf_layout! {
-  comp_bwd_ref_cdf: d3[REF_CONTEXTS, BWD_REFS - 1, 2] = |_| default_comp_bwdref_cdf;
-  comp_mode_cdf: d2[COMP_INTER_CONTEXTS, 2] = |_| default_comp_mode_cdf;
-  comp_ref_cdf: d3[REF_CONTEXTS, FWD_REFS - 1, 2] = |_| default_comp_ref_cdf;
-  comp_ref_type_cdf: d2[COMP_REF_TYPE_CONTEXTS, 2] = |_| default_comp_ref_type_cdf;
-  dc_sign_cdf: d3[PLANE_TYPES, DC_SIGN_CONTEXTS, 2] = |qctx| av1_default_dc_sign_cdfs[qctx];
-  drl_cdfs: d2[DRL_MODE_CONTEXTS, 2] = |_| default_drl_cdf;
-  eob_extra_cdf: d4[TxSize::TX_SIZES, PLANE_TYPES, EOB_COEF_CONTEXTS, 2] = |qctx| av1_default_eob_extra_cdfs[qctx];
-  filter_intra_cdfs: d2[BlockSize::BLOCK_SIZES_ALL, 2] = |_| default_filter_intra_cdfs;
-  filter_intra_mode_cdf: d1[FilterIntraMode::FILTER_INTRA_MODES as usize] = |_| default_filter_intra_mode_cdf;
-  intra_inter_cdfs: d2[INTRA_INTER_CONTEXTS, 2] = |_| default_intra_inter_cdf;
-  intrabc_cdf: d1[2] = |_| default_intrabc_cdf;
-  lrf_sgrproj_cdf: d1[2] = |_| default_sgrproj_restore_cdf;
-  lrf_wiener_cdf: d1[2] = |_| default_wiener_restore_cdf;
-  newmv_cdf: d2[NEWMV_MODE_CONTEXTS, 2] = |_| default_newmv_cdf;
-  palette_uv_mode_cdfs: d2[PALETTE_UV_MODE_CONTEXTS, 2] = |_| default_palette_uv_mode_cdfs;
-  palette_y_mode_cdfs: d3[PALETTE_BSIZE_CTXS, PALETTE_Y_MODE_CONTEXTS, 2] = |_| default_palette_y_mode_cdfs;
-  refmv_cdf: d2[REFMV_MODE_CONTEXTS, 2] = |_| default_refmv_cdf;
-  single_ref_cdfs: d3[REF_CONTEXTS, SINGLE_REFS - 1, 2] = |_| default_single_ref_cdf;
-  skip_cdfs: d2[SKIP_CONTEXTS, 2] = |_| default_skip_cdfs;
-  txb_skip_cdf: d3[TxSize::TX_SIZES, TXB_SKIP_CONTEXTS, 2] = |qctx| av1_default_txb_skip_cdfs[qctx];
-  txfm_partition_cdf: d2[TXFM_PARTITION_CONTEXTS, 2] = |_| default_txfm_partition_cdf;
-  zeromv_cdf: d2[GLOBALMV_MODE_CONTEXTS, 2] = |_| default_zeromv_cdf;
-  tx_size_8x8_cdf: d2[TX_SIZE_CONTEXTS, MAX_TX_DEPTH] = |_| default_tx_size_8x8_cdf;
-  inter_tx_3_cdf: d2[TX_SIZE_SQR_CONTEXTS, 2] = |_| default_inter_tx_3_cdf;
-
-  coeff_base_eob_cdf: d4[TxSize::TX_SIZES, PLANE_TYPES, SIG_COEF_CONTEXTS_EOB, 3] = |qctx| av1_default_coeff_base_eob_multi_cdfs[qctx];
-  lrf_switchable_cdf: d1[3] = |_| default_switchable_restore_cdf;
-  tx_size_cdf: d3[BIG_TX_CATS, TX_SIZE_CONTEXTS, MAX_TX_DEPTH + 1] = |_qctx| default_tx_size_cdf;
-
-  coeff_base_cdf: d4[TxSize::TX_SIZES, PLANE_TYPES, SIG_COEF_CONTEXTS, 4] = |qctx| av1_default_coeff_base_multi_cdfs[qctx];
-  coeff_br_cdf: d4[TxSize::TX_SIZES, PLANE_TYPES, LEVEL_CONTEXTS, BR_CDF_SIZE] = |qctx| av1_default_coeff_lps_multi_cdfs[qctx];
-  deblock_delta_cdf: d1[DELTA_LF_PROBS + 1] = |_| default_delta_lf_cdf;
-  deblock_delta_multi_cdf: d2[FRAME_LF_COUNT, DELTA_LF_PROBS + 1] = |_| default_delta_lf_multi_cdf;
-  delta_q_cdf: d1[DELTA_Q_PROBS + 1] = |_| default_delta_q_cdf;
-  partition_w8_cdf: d2[PARTITION_TYPES, 4] = |_| default_partition_w8_cdf;
-
-  eob_flag_cdf16: d3[PLANE_TYPES, 2, 5] = |qctx| av1_default_eob_multi16_cdfs[qctx];
-  intra_tx_2_cdf: d3[TX_SIZE_SQR_CONTEXTS, INTRA_MODES, 5] = |_| default_intra_tx_2_cdf;
-
-  eob_flag_cdf32: d3[PLANE_TYPES, 2, 6] = |qctx| av1_default_eob_multi32_cdfs[qctx];
-
-  angle_delta_cdf: d2[DIRECTIONAL_MODES, 2 * MAX_ANGLE_DELTA + 1] = |_| default_angle_delta_cdf;
-  eob_flag_cdf64: d3[PLANE_TYPES, 2, 7] = |qctx| av1_default_eob_multi64_cdfs[qctx];
-  intra_tx_1_cdf: d3[TX_SIZE_SQR_CONTEXTS, INTRA_MODES, 7] = |_| default_intra_tx_1_cdf;
-  palette_y_size_cdf: d2[PALETTE_BSIZE_CTXS, PaletteSize::PALETTE_SIZES as usize] = |_| default_palette_y_size_cdf;
-  palette_uv_size_cdf: d2[PALETTE_BSIZE_CTXS, PaletteSize::PALETTE_SIZES as usize] = |_| default_palette_uv_size_cdf;
-
-  palette_y_color_index_cdf: d3[PaletteSize::PALETTE_SIZES as usize, PALETTE_COLOR_INDEX_CONTEXTS, PaletteColor::PALETTE_COLORS as usize] = |_| default_palette_y_color_index_cdf;
-  palette_uv_color_index_cdf: d3[PaletteSize::PALETTE_SIZES as usize, PALETTE_COLOR_INDEX_CONTEXTS, PaletteColor::PALETTE_COLORS as usize] = |_| default_palette_uv_color_index_cdf;
-
-  cfl_sign_cdf: d1[CFL_JOINT_SIGNS] = |_| default_cfl_sign_cdf;
-  compound_mode_cdf: d2[INTER_MODE_CONTEXTS, INTER_COMPOUND_MODES] = |_| default_compound_mode_cdf;
-  eob_flag_cdf128: d3[PLANE_TYPES, 2, 8] = |qctx| av1_default_eob_multi128_cdfs[qctx];
-  spatial_segmentation_cdfs: d2[3, 8] = |_| default_spatial_pred_seg_tree_cdf;
-  partition_w128_cdf: d2[PARTITION_TYPES, 8] = |_| default_partition_w128_cdf;
-
-  eob_flag_cdf256: d3[PLANE_TYPES, 2, 9] = |qctx| av1_default_eob_multi256_cdfs[qctx];
-
-  eob_flag_cdf512: d3[PLANE_TYPES, 2, 10] = |qctx| av1_default_eob_multi512_cdfs[qctx];
-  partition_cdf: d2[3 * PARTITION_TYPES, EXT_PARTITION_TYPES] = |_| default_partition_cdf;
-
-  eob_flag_cdf1024: d3[PLANE_TYPES, 2, 11] = |qctx| av1_default_eob_multi1024_cdfs[qctx];
-
-  inter_tx_2_cdf: d2[TX_SIZE_SQR_CONTEXTS, 12] = |_| default_inter_tx_2_cdf;
-
-  kf_y_cdf: d3[KF_MODE_CONTEXTS, KF_MODE_CONTEXTS, INTRA_MODES] = |_| default_kf_y_mode_cdf;
-  y_mode_cdf: d2[BLOCK_SIZE_GROUPS, INTRA_MODES] = |_| default_if_y_mode_cdf;
-  uv_mode_cdf: d2[INTRA_MODES, INTRA_MODES] = |_| default_uv_mode_cdf;
-
-  uv_mode_cfl_cdf: d2[INTRA_MODES, UV_INTRA_MODES] = |_| default_uv_mode_cfl_cdf;
-
-  cfl_alpha_cdf: d2[CFL_ALPHA_CONTEXTS, CFL_ALPHABET_SIZE] = |_| default_cfl_alpha_cdf;
-  inter_tx_1_cdf: d2[TX_SIZE_SQR_CONTEXTS, TX_TYPES] = |_| default_inter_tx_1_cdf;
+  pub nmv_context: NMVContext,
 }
 
 pub struct CDFOffset<const CDF_LEN: usize> {
@@ -434,16 +123,1108 @@ pub struct CDFOffset<const CDF_LEN: usize> {
 }
 
 impl CDFContext {
-  #[inline(always)]
+  pub fn new(quantizer: u8) -> CDFContext {
+    let qctx = match quantizer {
+      0..=20 => 0,
+      21..=60 => 1,
+      61..=120 => 2,
+      _ => 3,
+    };
+    CDFContext {
+      partition_w8_cdf: default_partition_w8_cdf,
+      partition_w128_cdf: default_partition_w128_cdf,
+      partition_cdf: default_partition_cdf,
+      kf_y_cdf: default_kf_y_mode_cdf,
+      y_mode_cdf: default_if_y_mode_cdf,
+      uv_mode_cdf: default_uv_mode_cdf,
+      uv_mode_cfl_cdf: default_uv_mode_cfl_cdf,
+      cfl_sign_cdf: default_cfl_sign_cdf,
+      cfl_alpha_cdf: default_cfl_alpha_cdf,
+      newmv_cdf: default_newmv_cdf,
+      zeromv_cdf: default_zeromv_cdf,
+      refmv_cdf: default_refmv_cdf,
+      intra_tx_2_cdf: default_intra_tx_2_cdf,
+      intra_tx_1_cdf: default_intra_tx_1_cdf,
+      inter_tx_3_cdf: default_inter_tx_3_cdf,
+      inter_tx_2_cdf: default_inter_tx_2_cdf,
+      inter_tx_1_cdf: default_inter_tx_1_cdf,
+      tx_size_8x8_cdf: default_tx_size_8x8_cdf,
+      tx_size_cdf: default_tx_size_cdf,
+      txfm_partition_cdf: default_txfm_partition_cdf,
+      skip_cdfs: default_skip_cdfs,
+      intra_inter_cdfs: default_intra_inter_cdf,
+      intrabc_cdf: default_intrabc_cdf,
+      angle_delta_cdf: default_angle_delta_cdf,
+      filter_intra_cdfs: default_filter_intra_cdfs,
+      filter_intra_mode_cdf: default_filter_intra_mode_cdf,
+      palette_y_mode_cdfs: default_palette_y_mode_cdfs,
+      palette_uv_mode_cdfs: default_palette_uv_mode_cdfs,
+      palette_y_size_cdf: default_palette_y_size_cdf,
+      palette_uv_size_cdf: default_palette_uv_size_cdf,
+      palette_y_color_index_cdf: default_palette_y_color_index_cdf,
+      palette_uv_color_index_cdf: default_palette_uv_color_index_cdf,
+      comp_mode_cdf: default_comp_mode_cdf,
+      comp_ref_type_cdf: default_comp_ref_type_cdf,
+      comp_ref_cdf: default_comp_ref_cdf,
+      comp_bwd_ref_cdf: default_comp_bwdref_cdf,
+      single_ref_cdfs: default_single_ref_cdf,
+      drl_cdfs: default_drl_cdf,
+      compound_mode_cdf: default_compound_mode_cdf,
+      nmv_context: default_nmv_context,
+      deblock_delta_multi_cdf: default_delta_lf_multi_cdf,
+      deblock_delta_cdf: default_delta_lf_cdf,
+      delta_q_cdf: default_delta_q_cdf,
+      spatial_segmentation_cdfs: default_spatial_pred_seg_tree_cdf,
+      lrf_switchable_cdf: default_switchable_restore_cdf,
+      lrf_sgrproj_cdf: default_sgrproj_restore_cdf,
+      lrf_wiener_cdf: default_wiener_restore_cdf,
+
+      // lv_map
+      txb_skip_cdf: av1_default_txb_skip_cdfs[qctx],
+      dc_sign_cdf: av1_default_dc_sign_cdfs[qctx],
+      eob_extra_cdf: av1_default_eob_extra_cdfs[qctx],
+
+      eob_flag_cdf16: av1_default_eob_multi16_cdfs[qctx],
+      eob_flag_cdf32: av1_default_eob_multi32_cdfs[qctx],
+      eob_flag_cdf64: av1_default_eob_multi64_cdfs[qctx],
+      eob_flag_cdf128: av1_default_eob_multi128_cdfs[qctx],
+      eob_flag_cdf256: av1_default_eob_multi256_cdfs[qctx],
+      eob_flag_cdf512: av1_default_eob_multi512_cdfs[qctx],
+      eob_flag_cdf1024: av1_default_eob_multi1024_cdfs[qctx],
+
+      coeff_base_eob_cdf: av1_default_coeff_base_eob_multi_cdfs[qctx],
+      coeff_base_cdf: av1_default_coeff_base_multi_cdfs[qctx],
+      coeff_br_cdf: av1_default_coeff_lps_multi_cdfs[qctx],
+    }
+  }
+
+  pub fn reset_counts(&mut self) {
+    macro_rules! reset_1d {
+      ($field:expr) => {
+        let r = $field.last_mut().unwrap();
+        *r = 0;
+      };
+    }
+    macro_rules! reset_2d {
+      ($field:expr) => {
+        for x in $field.iter_mut() {
+          reset_1d!(x);
+        }
+      };
+    }
+    macro_rules! reset_3d {
+      ($field:expr) => {
+        for x in $field.iter_mut() {
+          reset_2d!(x);
+        }
+      };
+    }
+    macro_rules! reset_4d {
+      ($field:expr) => {
+        for x in $field.iter_mut() {
+          reset_3d!(x);
+        }
+      };
+    }
+
+    reset_2d!(self.partition_w8_cdf);
+    reset_2d!(self.partition_w128_cdf);
+    reset_2d!(self.partition_cdf);
+
+    reset_3d!(self.kf_y_cdf);
+    reset_2d!(self.y_mode_cdf);
+
+    reset_2d!(self.uv_mode_cdf);
+    reset_2d!(self.uv_mode_cfl_cdf);
+    reset_1d!(self.cfl_sign_cdf);
+    reset_2d!(self.cfl_alpha_cdf);
+    reset_2d!(self.newmv_cdf);
+    reset_2d!(self.zeromv_cdf);
+    reset_2d!(self.refmv_cdf);
+
+    reset_3d!(self.intra_tx_2_cdf);
+    reset_3d!(self.intra_tx_1_cdf);
+
+    reset_2d!(self.inter_tx_3_cdf);
+    reset_2d!(self.inter_tx_2_cdf);
+    reset_2d!(self.inter_tx_1_cdf);
+
+    reset_2d!(self.tx_size_8x8_cdf);
+    reset_3d!(self.tx_size_cdf);
+
+    reset_2d!(self.txfm_partition_cdf);
+
+    reset_2d!(self.skip_cdfs);
+    reset_2d!(self.intra_inter_cdfs);
+    reset_1d!(self.intrabc_cdf);
+    reset_2d!(self.angle_delta_cdf);
+    reset_2d!(self.filter_intra_cdfs);
+    reset_1d!(self.filter_intra_mode_cdf);
+    reset_3d!(self.palette_y_mode_cdfs);
+    reset_2d!(self.palette_uv_mode_cdfs);
+    reset_2d!(self.palette_y_size_cdf);
+    reset_2d!(self.palette_uv_size_cdf);
+    // The color-index CDFs use a per-palette-size partial alphabet: for
+    // palette size index `i` (palette size `i + 2`) the adaptation count
+    // lives at `[i + 1]`, not at the row's last slot. Mirrors rav1d's
+    // frame-end `update_cdf_2d!(5, k + 1, color_map[l][k])`.
+    for (i, per_size) in self.palette_y_color_index_cdf.iter_mut().enumerate()
+    {
+      for cdf in per_size.iter_mut() {
+        cdf[i + 1] = 0;
+      }
+    }
+    for (i, per_size) in self.palette_uv_color_index_cdf.iter_mut().enumerate()
+    {
+      for cdf in per_size.iter_mut() {
+        cdf[i + 1] = 0;
+      }
+    }
+    reset_2d!(self.comp_mode_cdf);
+    reset_2d!(self.comp_ref_type_cdf);
+    reset_3d!(self.comp_ref_cdf);
+    reset_3d!(self.comp_bwd_ref_cdf);
+    reset_3d!(self.single_ref_cdfs);
+    reset_2d!(self.drl_cdfs);
+    reset_2d!(self.compound_mode_cdf);
+    reset_2d!(self.deblock_delta_multi_cdf);
+    reset_1d!(self.deblock_delta_cdf);
+    reset_1d!(self.delta_q_cdf);
+    reset_2d!(self.spatial_segmentation_cdfs);
+    reset_1d!(self.lrf_switchable_cdf);
+    reset_1d!(self.lrf_sgrproj_cdf);
+    reset_1d!(self.lrf_wiener_cdf);
+
+    reset_1d!(self.nmv_context.joints_cdf);
+    for i in 0..2 {
+      reset_1d!(self.nmv_context.comps[i].classes_cdf);
+      reset_2d!(self.nmv_context.comps[i].class0_fp_cdf);
+      reset_1d!(self.nmv_context.comps[i].fp_cdf);
+      reset_1d!(self.nmv_context.comps[i].sign_cdf);
+      reset_1d!(self.nmv_context.comps[i].class0_hp_cdf);
+      reset_1d!(self.nmv_context.comps[i].hp_cdf);
+      reset_1d!(self.nmv_context.comps[i].class0_cdf);
+      reset_2d!(self.nmv_context.comps[i].bits_cdf);
+    }
+
+    // lv_map
+    reset_3d!(self.txb_skip_cdf);
+    reset_3d!(self.dc_sign_cdf);
+    reset_4d!(self.eob_extra_cdf);
+
+    reset_3d!(self.eob_flag_cdf16);
+    reset_3d!(self.eob_flag_cdf32);
+    reset_3d!(self.eob_flag_cdf64);
+    reset_3d!(self.eob_flag_cdf128);
+    reset_3d!(self.eob_flag_cdf256);
+    reset_3d!(self.eob_flag_cdf512);
+    reset_3d!(self.eob_flag_cdf1024);
+
+    reset_4d!(self.coeff_base_eob_cdf);
+    reset_4d!(self.coeff_base_cdf);
+    reset_4d!(self.coeff_br_cdf);
+  }
+
+  /// # Panics
+  ///
+  /// - If any of the CDF arrays are uninitialized.
+  ///   This should never happen and indicates a development error.
+  pub fn build_map(&self) -> Vec<(&'static str, usize, usize)> {
+    use std::mem::size_of_val;
+
+    let partition_w8_cdf_start =
+      self.partition_w8_cdf.first().unwrap().as_ptr() as usize;
+    let partition_w8_cdf_end =
+      partition_w8_cdf_start + size_of_val(&self.partition_w8_cdf);
+    let partition_w128_cdf_start =
+      self.partition_w128_cdf.first().unwrap().as_ptr() as usize;
+    let partition_w128_cdf_end =
+      partition_w128_cdf_start + size_of_val(&self.partition_w128_cdf);
+    let partition_cdf_start =
+      self.partition_cdf.first().unwrap().as_ptr() as usize;
+    let partition_cdf_end =
+      partition_cdf_start + size_of_val(&self.partition_cdf);
+    let kf_y_cdf_start = self.kf_y_cdf.first().unwrap().as_ptr() as usize;
+    let kf_y_cdf_end = kf_y_cdf_start + size_of_val(&self.kf_y_cdf);
+    let y_mode_cdf_start = self.y_mode_cdf.first().unwrap().as_ptr() as usize;
+    let y_mode_cdf_end = y_mode_cdf_start + size_of_val(&self.y_mode_cdf);
+    let uv_mode_cdf_start =
+      self.uv_mode_cdf.first().unwrap().as_ptr() as usize;
+    let uv_mode_cdf_end = uv_mode_cdf_start + size_of_val(&self.uv_mode_cdf);
+    let uv_mode_cfl_cdf_start =
+      self.uv_mode_cfl_cdf.first().unwrap().as_ptr() as usize;
+    let uv_mode_cfl_cdf_end =
+      uv_mode_cfl_cdf_start + size_of_val(&self.uv_mode_cfl_cdf);
+    let cfl_sign_cdf_start = self.cfl_sign_cdf.as_ptr() as usize;
+    let cfl_sign_cdf_end =
+      cfl_sign_cdf_start + size_of_val(&self.cfl_sign_cdf);
+    let cfl_alpha_cdf_start =
+      self.cfl_alpha_cdf.first().unwrap().as_ptr() as usize;
+    let cfl_alpha_cdf_end =
+      cfl_alpha_cdf_start + size_of_val(&self.cfl_alpha_cdf);
+    let newmv_cdf_start = self.newmv_cdf.first().unwrap().as_ptr() as usize;
+    let newmv_cdf_end = newmv_cdf_start + size_of_val(&self.newmv_cdf);
+    let zeromv_cdf_start = self.zeromv_cdf.first().unwrap().as_ptr() as usize;
+    let zeromv_cdf_end = zeromv_cdf_start + size_of_val(&self.zeromv_cdf);
+    let refmv_cdf_start = self.refmv_cdf.first().unwrap().as_ptr() as usize;
+    let refmv_cdf_end = refmv_cdf_start + size_of_val(&self.refmv_cdf);
+    let intra_tx_2_cdf_start =
+      self.intra_tx_2_cdf.first().unwrap().as_ptr() as usize;
+    let intra_tx_2_cdf_end =
+      intra_tx_2_cdf_start + size_of_val(&self.intra_tx_2_cdf);
+    let intra_tx_1_cdf_start =
+      self.intra_tx_1_cdf.first().unwrap().as_ptr() as usize;
+    let intra_tx_1_cdf_end =
+      intra_tx_1_cdf_start + size_of_val(&self.intra_tx_1_cdf);
+    let inter_tx_3_cdf_start =
+      self.inter_tx_3_cdf.first().unwrap().as_ptr() as usize;
+    let inter_tx_3_cdf_end =
+      inter_tx_3_cdf_start + size_of_val(&self.inter_tx_3_cdf);
+    let inter_tx_2_cdf_start =
+      self.inter_tx_2_cdf.first().unwrap().as_ptr() as usize;
+    let inter_tx_2_cdf_end =
+      inter_tx_2_cdf_start + size_of_val(&self.inter_tx_2_cdf);
+    let inter_tx_1_cdf_start =
+      self.inter_tx_1_cdf.first().unwrap().as_ptr() as usize;
+    let inter_tx_1_cdf_end =
+      inter_tx_1_cdf_start + size_of_val(&self.inter_tx_1_cdf);
+    let tx_size_8x8_cdf_start =
+      self.tx_size_8x8_cdf.first().unwrap().as_ptr() as usize;
+    let tx_size_8x8_cdf_end =
+      tx_size_8x8_cdf_start + size_of_val(&self.tx_size_8x8_cdf);
+    let tx_size_cdf_start =
+      self.tx_size_cdf.first().unwrap().as_ptr() as usize;
+    let tx_size_cdf_end = tx_size_cdf_start + size_of_val(&self.tx_size_cdf);
+    let txfm_partition_cdf_start =
+      self.txfm_partition_cdf.first().unwrap().as_ptr() as usize;
+    let txfm_partition_cdf_end =
+      txfm_partition_cdf_start + size_of_val(&self.txfm_partition_cdf);
+    let skip_cdfs_start = self.skip_cdfs.first().unwrap().as_ptr() as usize;
+    let skip_cdfs_end = skip_cdfs_start + size_of_val(&self.skip_cdfs);
+    let intrabc_cdf_start = self.intrabc_cdf.as_ptr() as usize;
+    let intrabc_cdf_end = intrabc_cdf_start + size_of_val(&self.intrabc_cdf);
+    let intra_inter_cdfs_start =
+      self.intra_inter_cdfs.first().unwrap().as_ptr() as usize;
+    let intra_inter_cdfs_end =
+      intra_inter_cdfs_start + size_of_val(&self.intra_inter_cdfs);
+    let angle_delta_cdf_start =
+      self.angle_delta_cdf.first().unwrap().as_ptr() as usize;
+    let angle_delta_cdf_end =
+      angle_delta_cdf_start + size_of_val(&self.angle_delta_cdf);
+    let filter_intra_cdfs_start =
+      self.filter_intra_cdfs.first().unwrap().as_ptr() as usize;
+    let filter_intra_cdfs_end =
+      filter_intra_cdfs_start + size_of_val(&self.filter_intra_cdfs);
+    let palette_y_mode_cdfs_start =
+      self.palette_y_mode_cdfs.first().unwrap().as_ptr() as usize;
+    let palette_y_mode_cdfs_end =
+      palette_y_mode_cdfs_start + size_of_val(&self.palette_y_mode_cdfs);
+    let palette_uv_mode_cdfs_start =
+      self.palette_uv_mode_cdfs.first().unwrap().as_ptr() as usize;
+    let palette_uv_mode_cdfs_end =
+      palette_uv_mode_cdfs_start + size_of_val(&self.palette_uv_mode_cdfs);
+    let palette_y_size_cdf_start =
+      self.palette_y_size_cdf.first().unwrap().as_ptr() as usize;
+    let palette_y_size_cdf_end =
+      palette_y_size_cdf_start + size_of_val(&self.palette_y_size_cdf);
+    let palette_uv_size_cdf_start =
+      self.palette_uv_size_cdf.first().unwrap().as_ptr() as usize;
+    let palette_uv_size_cdf_end =
+      palette_uv_size_cdf_start + size_of_val(&self.palette_uv_size_cdf);
+    let palette_y_color_index_cdf_start =
+      self.palette_y_color_index_cdf.first().unwrap().as_ptr() as usize;
+    let palette_y_color_index_cdf_end = palette_y_color_index_cdf_start
+      + size_of_val(&self.palette_y_color_index_cdf);
+    let palette_uv_color_index_cdf_start =
+      self.palette_uv_color_index_cdf.first().unwrap().as_ptr() as usize;
+    let palette_uv_color_index_cdf_end = palette_uv_color_index_cdf_start
+      + size_of_val(&self.palette_uv_color_index_cdf);
+    let comp_mode_cdf_start =
+      self.comp_mode_cdf.first().unwrap().as_ptr() as usize;
+    let comp_mode_cdf_end =
+      comp_mode_cdf_start + size_of_val(&self.comp_mode_cdf);
+    let comp_ref_type_cdf_start =
+      self.comp_ref_type_cdf.first().unwrap().as_ptr() as usize;
+    let comp_ref_type_cdf_end =
+      comp_ref_type_cdf_start + size_of_val(&self.comp_ref_type_cdf);
+    let comp_ref_cdf_start =
+      self.comp_ref_cdf.first().unwrap().as_ptr() as usize;
+    let comp_ref_cdf_end =
+      comp_ref_cdf_start + size_of_val(&self.comp_ref_cdf);
+    let comp_bwd_ref_cdf_start =
+      self.comp_bwd_ref_cdf.first().unwrap().as_ptr() as usize;
+    let comp_bwd_ref_cdf_end =
+      comp_bwd_ref_cdf_start + size_of_val(&self.comp_bwd_ref_cdf);
+    let single_ref_cdfs_start =
+      self.single_ref_cdfs.first().unwrap().as_ptr() as usize;
+    let single_ref_cdfs_end =
+      single_ref_cdfs_start + size_of_val(&self.single_ref_cdfs);
+    let drl_cdfs_start = self.drl_cdfs.first().unwrap().as_ptr() as usize;
+    let drl_cdfs_end = drl_cdfs_start + size_of_val(&self.drl_cdfs);
+    let compound_mode_cdf_start =
+      self.compound_mode_cdf.first().unwrap().as_ptr() as usize;
+    let compound_mode_cdf_end =
+      compound_mode_cdf_start + size_of_val(&self.compound_mode_cdf);
+    let nmv_context_start = &self.nmv_context as *const NMVContext as usize;
+    let nmv_context_end = nmv_context_start + size_of_val(&self.nmv_context);
+    let deblock_delta_multi_cdf_start =
+      self.deblock_delta_multi_cdf.first().unwrap().as_ptr() as usize;
+    let deblock_delta_multi_cdf_end = deblock_delta_multi_cdf_start
+      + size_of_val(&self.deblock_delta_multi_cdf);
+    let deblock_delta_cdf_start = self.deblock_delta_cdf.as_ptr() as usize;
+    let deblock_delta_cdf_end =
+      deblock_delta_cdf_start + size_of_val(&self.deblock_delta_cdf);
+    let delta_q_cdf_start = self.delta_q_cdf.as_ptr() as usize;
+    let delta_q_cdf_end = delta_q_cdf_start + size_of_val(&self.delta_q_cdf);
+    let spatial_segmentation_cdfs_start =
+      self.spatial_segmentation_cdfs.first().unwrap().as_ptr() as usize;
+    let spatial_segmentation_cdfs_end = spatial_segmentation_cdfs_start
+      + size_of_val(&self.spatial_segmentation_cdfs);
+    let lrf_switchable_cdf_start = self.lrf_switchable_cdf.as_ptr() as usize;
+    let lrf_switchable_cdf_end =
+      lrf_switchable_cdf_start + size_of_val(&self.lrf_switchable_cdf);
+    let lrf_sgrproj_cdf_start = self.lrf_sgrproj_cdf.as_ptr() as usize;
+    let lrf_sgrproj_cdf_end =
+      lrf_sgrproj_cdf_start + size_of_val(&self.lrf_sgrproj_cdf);
+    let lrf_wiener_cdf_start = self.lrf_wiener_cdf.as_ptr() as usize;
+    let lrf_wiener_cdf_end =
+      lrf_wiener_cdf_start + size_of_val(&self.lrf_wiener_cdf);
+
+    let txb_skip_cdf_start =
+      self.txb_skip_cdf.first().unwrap().as_ptr() as usize;
+    let txb_skip_cdf_end =
+      txb_skip_cdf_start + size_of_val(&self.txb_skip_cdf);
+    let dc_sign_cdf_start =
+      self.dc_sign_cdf.first().unwrap().as_ptr() as usize;
+    let dc_sign_cdf_end = dc_sign_cdf_start + size_of_val(&self.dc_sign_cdf);
+    let eob_extra_cdf_start =
+      self.eob_extra_cdf.first().unwrap().as_ptr() as usize;
+    let eob_extra_cdf_end =
+      eob_extra_cdf_start + size_of_val(&self.eob_extra_cdf);
+    let eob_flag_cdf16_start =
+      self.eob_flag_cdf16.first().unwrap().as_ptr() as usize;
+    let eob_flag_cdf16_end =
+      eob_flag_cdf16_start + size_of_val(&self.eob_flag_cdf16);
+    let eob_flag_cdf32_start =
+      self.eob_flag_cdf32.first().unwrap().as_ptr() as usize;
+    let eob_flag_cdf32_end =
+      eob_flag_cdf32_start + size_of_val(&self.eob_flag_cdf32);
+    let eob_flag_cdf64_start =
+      self.eob_flag_cdf64.first().unwrap().as_ptr() as usize;
+    let eob_flag_cdf64_end =
+      eob_flag_cdf64_start + size_of_val(&self.eob_flag_cdf64);
+    let eob_flag_cdf128_start =
+      self.eob_flag_cdf128.first().unwrap().as_ptr() as usize;
+    let eob_flag_cdf128_end =
+      eob_flag_cdf128_start + size_of_val(&self.eob_flag_cdf128);
+    let eob_flag_cdf256_start =
+      self.eob_flag_cdf256.first().unwrap().as_ptr() as usize;
+    let eob_flag_cdf256_end =
+      eob_flag_cdf256_start + size_of_val(&self.eob_flag_cdf256);
+    let eob_flag_cdf512_start =
+      self.eob_flag_cdf512.first().unwrap().as_ptr() as usize;
+    let eob_flag_cdf512_end =
+      eob_flag_cdf512_start + size_of_val(&self.eob_flag_cdf512);
+    let eob_flag_cdf1024_start =
+      self.eob_flag_cdf1024.first().unwrap().as_ptr() as usize;
+    let eob_flag_cdf1024_end =
+      eob_flag_cdf1024_start + size_of_val(&self.eob_flag_cdf1024);
+    let coeff_base_eob_cdf_start =
+      self.coeff_base_eob_cdf.first().unwrap().as_ptr() as usize;
+    let coeff_base_eob_cdf_end =
+      coeff_base_eob_cdf_start + size_of_val(&self.coeff_base_eob_cdf);
+    let coeff_base_cdf_start =
+      self.coeff_base_cdf.first().unwrap().as_ptr() as usize;
+    let coeff_base_cdf_end =
+      coeff_base_cdf_start + size_of_val(&self.coeff_base_cdf);
+    let coeff_br_cdf_start =
+      self.coeff_br_cdf.first().unwrap().as_ptr() as usize;
+    let coeff_br_cdf_end =
+      coeff_br_cdf_start + size_of_val(&self.coeff_br_cdf);
+
+    vec![
+      ("partition_w8_cdf", partition_w8_cdf_start, partition_w8_cdf_end),
+      ("partition_w128_cdf", partition_w128_cdf_start, partition_w128_cdf_end),
+      ("partition_cdf", partition_cdf_start, partition_cdf_end),
+      ("kf_y_cdf", kf_y_cdf_start, kf_y_cdf_end),
+      ("y_mode_cdf", y_mode_cdf_start, y_mode_cdf_end),
+      ("uv_mode_cdf", uv_mode_cdf_start, uv_mode_cdf_end),
+      ("uv_mode_cfl_cdf", uv_mode_cfl_cdf_start, uv_mode_cfl_cdf_end),
+      ("cfl_sign_cdf", cfl_sign_cdf_start, cfl_sign_cdf_end),
+      ("cfl_alpha_cdf", cfl_alpha_cdf_start, cfl_alpha_cdf_end),
+      ("newmv_cdf", newmv_cdf_start, newmv_cdf_end),
+      ("zeromv_cdf", zeromv_cdf_start, zeromv_cdf_end),
+      ("refmv_cdf", refmv_cdf_start, refmv_cdf_end),
+      ("intra_tx_2_cdf", intra_tx_2_cdf_start, intra_tx_2_cdf_end),
+      ("intra_tx_1_cdf", intra_tx_1_cdf_start, intra_tx_1_cdf_end),
+      ("inter_tx_3_cdf", inter_tx_3_cdf_start, inter_tx_3_cdf_end),
+      ("inter_tx_2_cdf", inter_tx_2_cdf_start, inter_tx_2_cdf_end),
+      ("inter_tx_1_cdf", inter_tx_1_cdf_start, inter_tx_1_cdf_end),
+      ("tx_size_8x8_cdf", tx_size_8x8_cdf_start, tx_size_8x8_cdf_end),
+      ("tx_size_cdf", tx_size_cdf_start, tx_size_cdf_end),
+      ("txfm_partition_cdf", txfm_partition_cdf_start, txfm_partition_cdf_end),
+      ("skip_cdfs", skip_cdfs_start, skip_cdfs_end),
+      ("intra_inter_cdfs", intra_inter_cdfs_start, intra_inter_cdfs_end),
+      ("intrabc_cdf", intrabc_cdf_start, intrabc_cdf_end),
+      ("angle_delta_cdf", angle_delta_cdf_start, angle_delta_cdf_end),
+      ("filter_intra_cdfs", filter_intra_cdfs_start, filter_intra_cdfs_end),
+      (
+        "palette_y_mode_cdfs",
+        palette_y_mode_cdfs_start,
+        palette_y_mode_cdfs_end,
+      ),
+      (
+        "palette_uv_mode_cdfs",
+        palette_uv_mode_cdfs_start,
+        palette_uv_mode_cdfs_end,
+      ),
+      ("palette_y_size_cdf", palette_y_size_cdf_start, palette_y_size_cdf_end),
+      (
+        "palette_uv_size_cdf",
+        palette_uv_size_cdf_start,
+        palette_uv_size_cdf_end,
+      ),
+      (
+        "palette_y_color_index_cdf",
+        palette_y_color_index_cdf_start,
+        palette_y_color_index_cdf_end,
+      ),
+      (
+        "palette_uv_color_index_cdf",
+        palette_uv_color_index_cdf_start,
+        palette_uv_color_index_cdf_end,
+      ),
+      ("comp_mode_cdf", comp_mode_cdf_start, comp_mode_cdf_end),
+      ("comp_ref_type_cdf", comp_ref_type_cdf_start, comp_ref_type_cdf_end),
+      ("comp_ref_cdf", comp_ref_cdf_start, comp_ref_cdf_end),
+      ("comp_bwd_ref_cdf", comp_bwd_ref_cdf_start, comp_bwd_ref_cdf_end),
+      ("single_ref_cdfs", single_ref_cdfs_start, single_ref_cdfs_end),
+      ("drl_cdfs", drl_cdfs_start, drl_cdfs_end),
+      ("compound_mode_cdf", compound_mode_cdf_start, compound_mode_cdf_end),
+      ("nmv_context", nmv_context_start, nmv_context_end),
+      (
+        "deblock_delta_multi_cdf",
+        deblock_delta_multi_cdf_start,
+        deblock_delta_multi_cdf_end,
+      ),
+      ("deblock_delta_cdf", deblock_delta_cdf_start, deblock_delta_cdf_end),
+      ("delta_q_cdf", delta_q_cdf_start, delta_q_cdf_end),
+      (
+        "spatial_segmentation_cdfs",
+        spatial_segmentation_cdfs_start,
+        spatial_segmentation_cdfs_end,
+      ),
+      ("lrf_switchable_cdf", lrf_switchable_cdf_start, lrf_switchable_cdf_end),
+      ("lrf_sgrproj_cdf", lrf_sgrproj_cdf_start, lrf_sgrproj_cdf_end),
+      ("lrf_wiener_cdf", lrf_wiener_cdf_start, lrf_wiener_cdf_end),
+      ("txb_skip_cdf", txb_skip_cdf_start, txb_skip_cdf_end),
+      ("dc_sign_cdf", dc_sign_cdf_start, dc_sign_cdf_end),
+      ("eob_extra_cdf", eob_extra_cdf_start, eob_extra_cdf_end),
+      ("eob_flag_cdf16", eob_flag_cdf16_start, eob_flag_cdf16_end),
+      ("eob_flag_cdf32", eob_flag_cdf32_start, eob_flag_cdf32_end),
+      ("eob_flag_cdf64", eob_flag_cdf64_start, eob_flag_cdf64_end),
+      ("eob_flag_cdf128", eob_flag_cdf128_start, eob_flag_cdf128_end),
+      ("eob_flag_cdf256", eob_flag_cdf256_start, eob_flag_cdf256_end),
+      ("eob_flag_cdf512", eob_flag_cdf512_start, eob_flag_cdf512_end),
+      ("eob_flag_cdf1024", eob_flag_cdf1024_start, eob_flag_cdf1024_end),
+      ("coeff_base_eob_cdf", coeff_base_eob_cdf_start, coeff_base_eob_cdf_end),
+      ("coeff_base_cdf", coeff_base_cdf_start, coeff_base_cdf_end),
+      ("coeff_br_cdf", coeff_br_cdf_start, coeff_br_cdf_end),
+    ]
+  }
+
   pub fn offset<const CDF_LEN: usize>(
-    &self, cdf: &[u16; CDF_LEN],
+    &self, cdf: *const [u16; CDF_LEN],
   ) -> CDFOffset<CDF_LEN> {
-    let base = self.data.as_ptr() as usize;
-    let ptr = cdf.as_ptr() as usize;
-    debug_assert!(ptr >= base && (ptr - base).is_multiple_of(2));
-    let offset = (ptr - base) / 2;
-    debug_assert!(offset + CDF_LEN <= self.data.len());
-    CDFOffset { offset, phantom: PhantomData }
+    CDFOffset {
+      offset: cdf as usize - self as *const _ as usize,
+      phantom: PhantomData,
+    }
+  }
+
+  #[inline(always)]
+  pub(crate) fn coeff_base_mut_idx(
+    &mut self, txs_ctx: usize, plane_type: usize, coeff_ctx: usize,
+  ) -> (&mut [u16; 4], usize) {
+    let idx =
+      (txs_ctx * PLANE_TYPES + plane_type) * SIG_COEF_CONTEXTS + coeff_ctx;
+    (&mut self.coeff_base_cdf[txs_ctx][plane_type][coeff_ctx], idx)
+  }
+
+  #[inline(always)]
+  pub(crate) fn coeff_base_eob_mut_idx(
+    &mut self, txs_ctx: usize, plane_type: usize, coeff_ctx: usize,
+  ) -> (&mut [u16; 3], usize) {
+    let idx =
+      (txs_ctx * PLANE_TYPES + plane_type) * SIG_COEF_CONTEXTS_EOB + coeff_ctx;
+    (&mut self.coeff_base_eob_cdf[txs_ctx][plane_type][coeff_ctx], idx)
+  }
+
+  #[inline(always)]
+  pub(crate) fn coeff_br_mut_idx(
+    &mut self, txs_ctx: usize, plane_type: usize, br_ctx: usize,
+  ) -> (&mut [u16; BR_CDF_SIZE], usize) {
+    let idx = (txs_ctx * PLANE_TYPES + plane_type) * LEVEL_CONTEXTS + br_ctx;
+    (&mut self.coeff_br_cdf[txs_ctx][plane_type][br_ctx], idx)
+  }
+
+  #[inline(always)]
+  fn resolve_fast_mut<const CDF_LEN: usize>(
+    &mut self, byte_offset: usize,
+  ) -> &mut [u16; CDF_LEN] {
+    debug_assert!(byte_offset.is_multiple_of(2));
+    macro_rules! flat_chunks {
+      ($e:expr, 1) => {
+        std::slice::from_mut(&mut $e)
+      };
+      ($e:expr, 2) => {
+        &mut $e
+      };
+      ($e:expr, 3) => {
+        $e.as_flattened_mut()
+      };
+      ($e:expr, 4) => {
+        $e.as_flattened_mut().as_flattened_mut()
+      };
+    }
+    macro_rules! check {
+      ($field:ident, $dim:tt, $len:literal) => {{
+        const OFF: usize = std::mem::offset_of!(CDFContext, $field);
+        const SIZE: usize = {
+          const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+            std::mem::size_of::<T>()
+          }
+          sz(|c| &c.$field)
+        };
+        const ELEM_BYTES: usize = 2 * $len;
+        let rel = byte_offset.wrapping_sub(OFF);
+        if rel < SIZE {
+          // `rel < SIZE` proves `rel / ELEM_BYTES < SIZE / ELEM_BYTES == flat.len()`,
+          // and `CDF_LEN == $len` statically elides the array conversion.
+          let idx = rel / ELEM_BYTES;
+          return flat_chunks!(self.$field, $dim)[idx]
+            .as_mut_slice()
+            .try_into()
+            .unwrap();
+        }
+      }};
+    }
+
+    if CDF_LEN == 4 {
+      check!(coeff_base_cdf, 4, 4);
+      check!(coeff_br_cdf, 4, 4);
+      check!(partition_w8_cdf, 2, 4);
+    } else if CDF_LEN == 3 {
+      check!(coeff_base_eob_cdf, 4, 3);
+      check!(tx_size_cdf, 3, 3);
+      check!(lrf_switchable_cdf, 1, 3);
+    } else if CDF_LEN == 2 {
+      check!(txb_skip_cdf, 3, 2);
+      check!(dc_sign_cdf, 3, 2);
+      check!(eob_extra_cdf, 4, 2);
+      check!(skip_cdfs, 2, 2);
+      check!(txfm_partition_cdf, 2, 2);
+      check!(filter_intra_cdfs, 2, 2);
+      check!(tx_size_8x8_cdf, 2, 2);
+      check!(intra_inter_cdfs, 2, 2);
+      check!(inter_tx_3_cdf, 2, 2);
+    } else if CDF_LEN == 5 {
+      check!(eob_flag_cdf16, 3, 5);
+      check!(intra_tx_2_cdf, 3, 5);
+    } else if CDF_LEN == 6 {
+      check!(eob_flag_cdf32, 3, 6);
+    } else if CDF_LEN == 7 {
+      check!(eob_flag_cdf64, 3, 7);
+      check!(intra_tx_1_cdf, 3, 7);
+      check!(angle_delta_cdf, 2, 7);
+    } else if CDF_LEN == 8 {
+      check!(eob_flag_cdf128, 3, 8);
+      check!(partition_w128_cdf, 2, 8);
+      check!(cfl_sign_cdf, 1, 8);
+      check!(compound_mode_cdf, 2, 8);
+    } else if CDF_LEN == 9 {
+      check!(eob_flag_cdf256, 3, 9);
+    } else if CDF_LEN == 10 {
+      check!(eob_flag_cdf512, 3, 10);
+      check!(partition_cdf, 2, 10);
+    } else if CDF_LEN == 11 {
+      check!(eob_flag_cdf1024, 3, 11);
+    } else if CDF_LEN == 12 {
+      check!(inter_tx_2_cdf, 2, 12);
+    } else if CDF_LEN == 13 {
+      check!(kf_y_cdf, 3, 13);
+      check!(y_mode_cdf, 2, 13);
+      check!(uv_mode_cdf, 2, 13);
+    } else if CDF_LEN == 14 {
+      check!(uv_mode_cfl_cdf, 2, 14);
+    } else if CDF_LEN == 16 {
+      check!(cfl_alpha_cdf, 2, 16);
+      check!(inter_tx_1_cdf, 2, 16);
+    }
+    self.resolve_slice_mut_fallback(byte_offset, CDF_LEN).try_into().unwrap()
+  }
+
+  #[inline(never)]
+  fn rollback_small_other(
+    &mut self, offset: usize, cdf_len: usize, entry: [u16; 4],
+  ) {
+    macro_rules! restore_arr {
+      ($field:ident, 2, $len:literal) => {{
+        const OFF: usize = std::mem::offset_of!(CDFContext, $field);
+        const SIZE: usize = {
+          const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+            std::mem::size_of::<T>()
+          }
+          sz(|c| &c.$field)
+        };
+        let rel = offset.wrapping_sub(OFF);
+        if rel < SIZE {
+          let src: &[u16; $len] = entry[..$len].try_into().unwrap();
+          self.$field[rel / (2 * $len)] = *src;
+          return;
+        }
+      }};
+      ($field:ident, 3, $len:literal) => {{
+        const OFF: usize = std::mem::offset_of!(CDFContext, $field);
+        const SIZE: usize = {
+          const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+            std::mem::size_of::<T>()
+          }
+          sz(|c| &c.$field)
+        };
+        let rel = offset.wrapping_sub(OFF);
+        if rel < SIZE {
+          let src: &[u16; $len] = entry[..$len].try_into().unwrap();
+          self.$field.as_flattened_mut()[rel / (2 * $len)] = *src;
+          return;
+        }
+      }};
+      ($field:ident, 4, $len:literal) => {{
+        const OFF: usize = std::mem::offset_of!(CDFContext, $field);
+        const SIZE: usize = {
+          const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+            std::mem::size_of::<T>()
+          }
+          sz(|c| &c.$field)
+        };
+        let rel = offset.wrapping_sub(OFF);
+        if rel < SIZE {
+          let src: &[u16; $len] = entry[..$len].try_into().unwrap();
+          self.$field.as_flattened_mut().as_flattened_mut()
+            [rel / (2 * $len)] = *src;
+          return;
+        }
+      }};
+    }
+    match cdf_len {
+      2 => {
+        restore_arr!(txb_skip_cdf, 3, 2);
+        restore_arr!(dc_sign_cdf, 3, 2);
+        restore_arr!(eob_extra_cdf, 4, 2);
+        restore_arr!(skip_cdfs, 2, 2);
+        restore_arr!(txfm_partition_cdf, 2, 2);
+        restore_arr!(filter_intra_cdfs, 2, 2);
+        restore_arr!(tx_size_8x8_cdf, 2, 2);
+      }
+      3 => {
+        restore_arr!(tx_size_cdf, 3, 3);
+      }
+      4 => {
+        restore_arr!(partition_w8_cdf, 2, 4);
+      }
+      _ => {}
+    }
+    let dst = self.resolve_slice_mut_fallback(offset, cdf_len);
+    dst.copy_from_slice(&entry[..cdf_len]);
+  }
+
+  #[inline(never)]
+  fn rollback_large_entry(
+    &mut self, offset: usize, cdf_len: usize, entry: &[u16],
+  ) {
+    macro_rules! flat_chunks {
+      ($e:expr, 1) => {
+        std::slice::from_mut(&mut $e)
+      };
+      ($e:expr, 2) => {
+        &mut $e
+      };
+      ($e:expr, 3) => {
+        $e.as_flattened_mut()
+      };
+    }
+    macro_rules! restore_arr {
+      ($field:ident, $dim:tt, $len:literal) => {{
+        const OFF: usize = std::mem::offset_of!(CDFContext, $field);
+        const SIZE: usize = {
+          const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+            std::mem::size_of::<T>()
+          }
+          sz(|c| &c.$field)
+        };
+        let rel = offset.wrapping_sub(OFF);
+        if rel < SIZE {
+          let src: &[u16; $len] = entry[..$len].try_into().unwrap();
+          flat_chunks!(self.$field, $dim)[rel / (2 * $len)] = *src;
+          return;
+        }
+      }};
+    }
+    match cdf_len {
+      5 => {
+        restore_arr!(eob_flag_cdf16, 3, 5);
+        restore_arr!(intra_tx_2_cdf, 3, 5);
+      }
+      6 => restore_arr!(eob_flag_cdf32, 3, 6),
+      7 => {
+        restore_arr!(eob_flag_cdf64, 3, 7);
+        restore_arr!(intra_tx_1_cdf, 3, 7);
+        restore_arr!(angle_delta_cdf, 2, 7);
+      }
+      8 => {
+        restore_arr!(eob_flag_cdf128, 3, 8);
+        restore_arr!(partition_w128_cdf, 2, 8);
+        restore_arr!(cfl_sign_cdf, 1, 8);
+      }
+      9 => restore_arr!(eob_flag_cdf256, 3, 9),
+      10 => {
+        restore_arr!(eob_flag_cdf512, 3, 10);
+        restore_arr!(partition_cdf, 2, 10);
+      }
+      11 => restore_arr!(eob_flag_cdf1024, 3, 11),
+      12 => restore_arr!(inter_tx_2_cdf, 2, 12),
+      13 => {
+        restore_arr!(kf_y_cdf, 3, 13);
+        restore_arr!(y_mode_cdf, 2, 13);
+        restore_arr!(uv_mode_cdf, 2, 13);
+      }
+      14 => restore_arr!(uv_mode_cfl_cdf, 2, 14),
+      16 => {
+        restore_arr!(cfl_alpha_cdf, 2, 16);
+        restore_arr!(inter_tx_1_cdf, 2, 16);
+      }
+      _ => {}
+    }
+    let dst = self.resolve_slice_mut_fallback(offset, cdf_len);
+    dst.copy_from_slice(entry);
+  }
+
+  #[inline(never)]
+  fn resolve_slice_mut_fallback(
+    &mut self, byte_offset: usize, len: usize,
+  ) -> &mut [u16] {
+    debug_assert!(byte_offset.is_multiple_of(2));
+    macro_rules! leaf {
+      ($field:ident, 1) => {{
+        let w = (byte_offset - std::mem::offset_of!(Self, $field)) >> 1;
+        &mut self.$field[w..w + len]
+      }};
+      ($field:ident, 2) => {{
+        let w = (byte_offset - std::mem::offset_of!(Self, $field)) >> 1;
+        &mut self.$field.as_flattened_mut()[w..w + len]
+      }};
+      ($field:ident, 3) => {{
+        let w = (byte_offset - std::mem::offset_of!(Self, $field)) >> 1;
+        &mut self.$field.as_flattened_mut().as_flattened_mut()[w..w + len]
+      }};
+      ($field:ident, 4) => {{
+        let w = (byte_offset - std::mem::offset_of!(Self, $field)) >> 1;
+        &mut self
+          .$field
+          .as_flattened_mut()
+          .as_flattened_mut()
+          .as_flattened_mut()[w..w + len]
+      }};
+    }
+    macro_rules! node {
+      ($split:ident, $lt:expr, $ge:expr) => {
+        if byte_offset < std::mem::offset_of!(Self, $split) {
+          $lt
+        } else {
+          $ge
+        }
+      };
+    }
+    // Balanced binary search over #[repr(C)] CDFContext fields in declaration order.
+    node!(
+      deblock_delta_cdf,
+      node!(
+        palette_uv_mode_cdfs,
+        node!(
+          filter_intra_cdfs,
+          node!(
+            comp_ref_type_cdf,
+            node!(
+              comp_mode_cdf,
+              leaf!(comp_bwd_ref_cdf, 3),
+              node!(
+                comp_ref_cdf,
+                leaf!(comp_mode_cdf, 2),
+                leaf!(comp_ref_cdf, 3)
+              )
+            ),
+            node!(
+              dc_sign_cdf,
+              leaf!(comp_ref_type_cdf, 2),
+              node!(
+                drl_cdfs,
+                leaf!(dc_sign_cdf, 3),
+                node!(
+                  eob_extra_cdf,
+                  leaf!(drl_cdfs, 2),
+                  leaf!(eob_extra_cdf, 4)
+                )
+              )
+            )
+          ),
+          node!(
+            lrf_sgrproj_cdf,
+            node!(
+              intra_inter_cdfs,
+              node!(
+                filter_intra_mode_cdf,
+                leaf!(filter_intra_cdfs, 2),
+                leaf!(filter_intra_mode_cdf, 1)
+              ),
+              node!(
+                intrabc_cdf,
+                leaf!(intra_inter_cdfs, 2),
+                leaf!(intrabc_cdf, 1)
+              )
+            ),
+            node!(
+              newmv_cdf,
+              node!(
+                lrf_wiener_cdf,
+                leaf!(lrf_sgrproj_cdf, 1),
+                leaf!(lrf_wiener_cdf, 1)
+              ),
+              leaf!(newmv_cdf, 2)
+            )
+          )
+        ),
+        node!(
+          zeromv_cdf,
+          node!(
+            skip_cdfs,
+            node!(
+              refmv_cdf,
+              node!(
+                palette_y_mode_cdfs,
+                leaf!(palette_uv_mode_cdfs, 2),
+                leaf!(palette_y_mode_cdfs, 3)
+              ),
+              node!(
+                single_ref_cdfs,
+                leaf!(refmv_cdf, 2),
+                leaf!(single_ref_cdfs, 3)
+              )
+            ),
+            node!(
+              txfm_partition_cdf,
+              node!(txb_skip_cdf, leaf!(skip_cdfs, 2), leaf!(txb_skip_cdf, 3)),
+              leaf!(txfm_partition_cdf, 2)
+            )
+          ),
+          node!(
+            coeff_base_eob_cdf,
+            node!(
+              inter_tx_3_cdf,
+              node!(
+                tx_size_8x8_cdf,
+                leaf!(zeromv_cdf, 2),
+                leaf!(tx_size_8x8_cdf, 2)
+              ),
+              leaf!(inter_tx_3_cdf, 2)
+            ),
+            node!(
+              coeff_base_cdf,
+              node!(
+                tx_size_cdf,
+                node!(
+                  lrf_switchable_cdf,
+                  leaf!(coeff_base_eob_cdf, 4),
+                  leaf!(lrf_switchable_cdf, 1)
+                ),
+                leaf!(tx_size_cdf, 3)
+              ),
+              node!(
+                coeff_br_cdf,
+                leaf!(coeff_base_cdf, 4),
+                leaf!(coeff_br_cdf, 4)
+              )
+            )
+          )
+        )
+      ),
+      node!(
+        compound_mode_cdf,
+        node!(
+          angle_delta_cdf,
+          node!(
+            partition_w8_cdf,
+            node!(
+              delta_q_cdf,
+              node!(
+                deblock_delta_multi_cdf,
+                leaf!(deblock_delta_cdf, 1),
+                leaf!(deblock_delta_multi_cdf, 2)
+              ),
+              leaf!(delta_q_cdf, 1)
+            ),
+            node!(
+              intra_tx_2_cdf,
+              node!(
+                eob_flag_cdf16,
+                leaf!(partition_w8_cdf, 2),
+                leaf!(eob_flag_cdf16, 3)
+              ),
+              node!(
+                eob_flag_cdf32,
+                leaf!(intra_tx_2_cdf, 3),
+                leaf!(eob_flag_cdf32, 3)
+              )
+            )
+          ),
+          node!(
+            palette_uv_size_cdf,
+            node!(
+              intra_tx_1_cdf,
+              node!(
+                eob_flag_cdf64,
+                leaf!(angle_delta_cdf, 2),
+                leaf!(eob_flag_cdf64, 3)
+              ),
+              node!(
+                palette_y_size_cdf,
+                leaf!(intra_tx_1_cdf, 3),
+                leaf!(palette_y_size_cdf, 2)
+              )
+            ),
+            node!(
+              cfl_sign_cdf,
+              node!(
+                palette_y_color_index_cdf,
+                leaf!(palette_uv_size_cdf, 2),
+                node!(
+                  palette_uv_color_index_cdf,
+                  leaf!(palette_y_color_index_cdf, 3),
+                  leaf!(palette_uv_color_index_cdf, 3)
+                )
+              ),
+              leaf!(cfl_sign_cdf, 1)
+            )
+          )
+        ),
+        node!(
+          inter_tx_2_cdf,
+          node!(
+            eob_flag_cdf256,
+            node!(
+              spatial_segmentation_cdfs,
+              node!(
+                eob_flag_cdf128,
+                leaf!(compound_mode_cdf, 2),
+                leaf!(eob_flag_cdf128, 3)
+              ),
+              node!(
+                partition_w128_cdf,
+                leaf!(spatial_segmentation_cdfs, 2),
+                leaf!(partition_w128_cdf, 2)
+              )
+            ),
+            node!(
+              partition_cdf,
+              node!(
+                eob_flag_cdf512,
+                leaf!(eob_flag_cdf256, 3),
+                leaf!(eob_flag_cdf512, 3)
+              ),
+              node!(
+                eob_flag_cdf1024,
+                leaf!(partition_cdf, 2),
+                leaf!(eob_flag_cdf1024, 3)
+              )
+            )
+          ),
+          node!(
+            uv_mode_cfl_cdf,
+            node!(
+              y_mode_cdf,
+              node!(kf_y_cdf, leaf!(inter_tx_2_cdf, 2), leaf!(kf_y_cdf, 3)),
+              node!(uv_mode_cdf, leaf!(y_mode_cdf, 2), leaf!(uv_mode_cdf, 2))
+            ),
+            node!(
+              nmv_context,
+              node!(
+                cfl_alpha_cdf,
+                leaf!(uv_mode_cfl_cdf, 2),
+                node!(
+                  inter_tx_1_cdf,
+                  leaf!(cfl_alpha_cdf, 2),
+                  leaf!(inter_tx_1_cdf, 2)
+                )
+              ),
+              resolve_nmv_slice_mut(
+                &mut self.nmv_context,
+                byte_offset - std::mem::offset_of!(Self, nmv_context),
+                len
+              )
+            )
+          )
+        )
+      )
+    )
+  }
+}
+
+#[inline(always)]
+fn resolve_nmv_slice_mut(
+  nmv: &mut NMVContext, rel_offset: usize, len: usize,
+) -> &mut [u16] {
+  debug_assert!(rel_offset.is_multiple_of(2));
+  let comps_off = std::mem::offset_of!(NMVContext, comps);
+  if rel_offset < comps_off {
+    let w = (rel_offset - std::mem::offset_of!(NMVContext, joints_cdf)) >> 1;
+    return &mut nmv.joints_cdf[w..w + len];
+  }
+  let comp_stride = std::mem::size_of::<NMVComponent>();
+  let comp_rel = rel_offset - comps_off;
+  let (comp, off) = if comp_rel < comp_stride {
+    (&mut nmv.comps[0], comp_rel)
+  } else {
+    (&mut nmv.comps[1], comp_rel - comp_stride)
+  };
+  if off < std::mem::offset_of!(NMVComponent, bits_cdf) {
+    if off < std::mem::offset_of!(NMVComponent, hp_cdf) {
+      if off < std::mem::offset_of!(NMVComponent, class0_hp_cdf) {
+        let w = (off - std::mem::offset_of!(NMVComponent, sign_cdf)) >> 1;
+        &mut comp.sign_cdf[w..w + len]
+      } else {
+        let w = (off - std::mem::offset_of!(NMVComponent, class0_hp_cdf)) >> 1;
+        &mut comp.class0_hp_cdf[w..w + len]
+      }
+    } else if off < std::mem::offset_of!(NMVComponent, class0_cdf) {
+      let w = (off - std::mem::offset_of!(NMVComponent, hp_cdf)) >> 1;
+      &mut comp.hp_cdf[w..w + len]
+    } else {
+      let w = (off - std::mem::offset_of!(NMVComponent, class0_cdf)) >> 1;
+      &mut comp.class0_cdf[w..w + len]
+    }
+  } else if off < std::mem::offset_of!(NMVComponent, fp_cdf) {
+    if off < std::mem::offset_of!(NMVComponent, class0_fp_cdf) {
+      let w = (off - std::mem::offset_of!(NMVComponent, bits_cdf)) >> 1;
+      &mut comp.bits_cdf.as_flattened_mut()[w..w + len]
+    } else {
+      let w = (off - std::mem::offset_of!(NMVComponent, class0_fp_cdf)) >> 1;
+      &mut comp.class0_fp_cdf.as_flattened_mut()[w..w + len]
+    }
+  } else if off < std::mem::offset_of!(NMVComponent, classes_cdf) {
+    let w = (off - std::mem::offset_of!(NMVComponent, fp_cdf)) >> 1;
+    &mut comp.fp_cdf[w..w + len]
+  } else {
+    let w = (off - std::mem::offset_of!(NMVComponent, classes_cdf)) >> 1;
+    &mut comp.classes_cdf[w..w + len]
   }
 }
 
@@ -475,6 +1256,25 @@ macro_rules! symbol_with_update {
       }
     }
   };
+}
+
+#[allow(unused_macros)]
+macro_rules! symbol_with_update_direct {
+  ($self:ident, $w:ident, $s:expr, $cdf_and_off:expr) => {{
+    let (cdf, off) = $cdf_and_off;
+    #[cfg(feature = "desync_finder")]
+    let _cdf_ptr = cdf.as_ptr() as usize;
+    let sym = $s;
+    $self.fc_log.push_slice(cdf, off);
+    $w.symbol(sym, cdf);
+    crate::ec::update_cdf(cdf, sym);
+    #[cfg(feature = "desync_finder")]
+    {
+      if let Some(map) = $self.fc_map.as_ref() {
+        map.lookup(_cdf_ptr);
+      }
+    }
+  }};
 }
 
 #[derive(Clone)]
@@ -511,56 +1311,74 @@ impl<const ENTRY_LEN: usize> CDFContextLogPartition<ENTRY_LEN> {
     Self { data: Vec::with_capacity(capacity) }
   }
   #[inline(always)]
+  fn push_slice<const CDF_LEN: usize>(
+    &mut self, slice: &[u16; CDF_LEN], byte_offset: usize,
+  ) {
+    debug_assert!(CDF_LEN + 2 <= ENTRY_LEN);
+    debug_assert!(byte_offset <= <u16>::MAX.into());
+    let mut entry = [0u16; ENTRY_LEN];
+    entry[..CDF_LEN].copy_from_slice(slice);
+    entry[ENTRY_LEN - 2] = byte_offset as u16;
+    entry[ENTRY_LEN - 1] = CDF_LEN as u16;
+    self.data.push(entry);
+  }
+  #[inline(always)]
   fn push<'a, const CDF_LEN: usize>(
     &mut self, fc: &'a mut CDFContext, cdf: CDFOffset<CDF_LEN>,
   ) -> &'a mut [u16; CDF_LEN] {
-    // (The hard compile-time bound lives in `CDFContextLog::push`, which
-    // knows the partition dispatch; this debug_assert covers direct
-    // callers. Both partition monomorphizations exist for every CDF_LEN,
-    // so an unconditional const assert here would fire for the
-    // unreachable small-partition instantiations.)
     debug_assert!(CDF_LEN + 2 <= ENTRY_LEN);
     debug_assert!(cdf.offset <= <u16>::MAX.into());
-    let offset = cdf.offset;
-    let mut entry = [0u16; ENTRY_LEN];
-    // Exact-length snapshot: never read (or later restore) words beyond
-    // this CDF — see the partition doc comment.
-    entry[..CDF_LEN].copy_from_slice(&fc.data[offset..offset + CDF_LEN]);
-    entry[ENTRY_LEN - 2] = offset as u16;
-    entry[ENTRY_LEN - 1] = CDF_LEN as u16;
-    self.data.push(entry);
-    (&mut fc.data[offset..offset + CDF_LEN]).try_into().unwrap()
+    let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
+    self.push_slice(slice, cdf.offset);
+    slice
   }
   #[inline(always)]
   fn rollback(&mut self, fc: &mut CDFContext, checkpoint: usize) {
-    for entry in self.data[checkpoint..].iter().rev() {
-      let offset = entry[ENTRY_LEN - 2] as usize;
-      let cdf_len = entry[ENTRY_LEN - 1] as usize;
-      debug_assert!(cdf_len + 2 <= ENTRY_LEN);
-      if ENTRY_LEN <= CDF_LEN_SMALL + 2 {
-        match cdf_len {
-          4 => {
-            let dst: &mut [u16; 4] =
-              (&mut fc.data[offset..offset + 4]).try_into().unwrap();
-            *dst = [entry[0], entry[1], entry[2], entry[3]];
-          }
-          3 => {
-            let dst: &mut [u16; 3] =
-              (&mut fc.data[offset..offset + 3]).try_into().unwrap();
-            *dst = [entry[0], entry[1], entry[2]];
-          }
-          2 => {
-            let dst: &mut [u16; 2] =
-              (&mut fc.data[offset..offset + 2]).try_into().unwrap();
-            *dst = [entry[0], entry[1]];
-          }
-          _ => {
-            fc.data[offset..offset + cdf_len]
-              .copy_from_slice(&entry[..cdf_len]);
-          }
+    if ENTRY_LEN <= CDF_LEN_SMALL + 2 {
+      const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+        std::mem::size_of::<T>()
+      }
+      const COEFF_BASE_OFF: usize =
+        std::mem::offset_of!(CDFContext, coeff_base_cdf);
+      const COEFF_BASE_SIZE: usize = sz(|c| &c.coeff_base_cdf);
+      const COEFF_BR_OFF: usize =
+        std::mem::offset_of!(CDFContext, coeff_br_cdf);
+      const COEFF_BR_SIZE: usize = sz(|c| &c.coeff_br_cdf);
+      const COEFF_EOB_OFF: usize =
+        std::mem::offset_of!(CDFContext, coeff_base_eob_cdf);
+      const COEFF_EOB_SIZE: usize = sz(|c| &c.coeff_base_eob_cdf);
+      for entry in self.data[checkpoint..].iter().rev() {
+        let offset = entry[ENTRY_LEN - 2] as usize;
+        let rel_base = offset.wrapping_sub(COEFF_BASE_OFF);
+        if rel_base < COEFF_BASE_SIZE {
+          fc.coeff_base_cdf.as_flattened_mut().as_flattened_mut()
+            [rel_base >> 3] = [entry[0], entry[1], entry[2], entry[3]];
+          continue;
         }
-      } else {
-        fc.data[offset..offset + cdf_len].copy_from_slice(&entry[..cdf_len]);
+        let rel_br = offset.wrapping_sub(COEFF_BR_OFF);
+        if rel_br < COEFF_BR_SIZE {
+          fc.coeff_br_cdf.as_flattened_mut().as_flattened_mut()[rel_br >> 3] =
+            [entry[0], entry[1], entry[2], entry[3]];
+          continue;
+        }
+        let rel_eob = offset.wrapping_sub(COEFF_EOB_OFF);
+        if rel_eob < COEFF_EOB_SIZE {
+          fc.coeff_base_eob_cdf.as_flattened_mut().as_flattened_mut()
+            [rel_eob / 6] = [entry[0], entry[1], entry[2]];
+          continue;
+        }
+        fc.rollback_small_other(
+          offset,
+          entry[ENTRY_LEN - 1] as usize,
+          [entry[0], entry[1], entry[2], entry[3]],
+        );
+      }
+    } else {
+      for entry in self.data[checkpoint..].iter().rev() {
+        let offset = entry[ENTRY_LEN - 2] as usize;
+        let cdf_len = entry[ENTRY_LEN - 1] as usize;
+        debug_assert!(cdf_len + 2 <= ENTRY_LEN);
+        fc.rollback_large_entry(offset, cdf_len, &entry[..cdf_len]);
       }
     }
     self.data.truncate(checkpoint);
@@ -570,6 +1388,9 @@ impl<const ENTRY_LEN: usize> CDFContextLogPartition<ENTRY_LEN> {
 const CDF_LEN_SMALL: usize = 4;
 
 pub struct CDFContextLog {
+  coeff_base: Vec<(u16, [u16; 4])>,
+  coeff_br: Vec<(u16, [u16; BR_CDF_SIZE])>,
+  coeff_eob: Vec<(u16, [u16; 3])>,
   small: CDFContextLogPartition<{ CDF_LEN_SMALL + 2 }>,
   large: CDFContextLogPartition<{ CDF_LEN_MAX + 2 }>,
 }
@@ -577,7 +1398,10 @@ pub struct CDFContextLog {
 impl Default for CDFContextLog {
   fn default() -> Self {
     Self {
-      small: CDFContextLogPartition::new(1 << 16),
+      coeff_base: Vec::with_capacity(1 << 16),
+      coeff_br: Vec::with_capacity(1 << 13),
+      coeff_eob: Vec::with_capacity(1 << 12),
+      small: CDFContextLogPartition::new(1 << 13),
       large: CDFContextLogPartition::new(1 << 9),
     }
   }
@@ -586,9 +1410,26 @@ impl Default for CDFContextLog {
 impl CDFContextLog {
   fn checkpoint(&self) -> CDFContextCheckpoint {
     CDFContextCheckpoint {
+      coeff_base: self.coeff_base.len(),
+      coeff_br: self.coeff_br.len(),
+      coeff_eob: self.coeff_eob.len(),
       small: self.small.data.len(),
       large: self.large.data.len(),
     }
+  }
+  #[inline(always)]
+  pub(crate) fn push_coeff_base(&mut self, idx: usize, cdf: &[u16; 4]) {
+    self.coeff_base.push((idx as u16, *cdf));
+  }
+  #[inline(always)]
+  pub(crate) fn push_coeff_br(
+    &mut self, idx: usize, cdf: &[u16; BR_CDF_SIZE],
+  ) {
+    self.coeff_br.push((idx as u16, *cdf));
+  }
+  #[inline(always)]
+  pub(crate) fn push_coeff_eob(&mut self, idx: usize, cdf: &[u16; 3]) {
+    self.coeff_eob.push((idx as u16, *cdf));
   }
   #[inline(always)]
   pub fn push<'a, const CDF_LEN: usize>(
@@ -608,7 +1449,7 @@ impl CDFContextLog {
             CDF_LEN_MAX + 2
           }
       );
-      assert!(CDF_TOTAL_WORDS <= <u16>::MAX as usize);
+      assert!(size_of::<CDFContext>() <= <u16>::MAX as usize);
     }
     if CDF_LEN <= CDF_LEN_SMALL {
       self.small.push(fc, cdf)
@@ -620,10 +1461,31 @@ impl CDFContextLog {
   pub fn rollback(
     &mut self, fc: &mut CDFContext, checkpoint: &CDFContextCheckpoint,
   ) {
+    let base_flat = fc.coeff_base_cdf.as_flattened_mut().as_flattened_mut();
+    for &(idx, vals) in self.coeff_base[checkpoint.coeff_base..].iter().rev() {
+      base_flat[idx as usize] = vals;
+    }
+    self.coeff_base.truncate(checkpoint.coeff_base);
+
+    let br_flat = fc.coeff_br_cdf.as_flattened_mut().as_flattened_mut();
+    for &(idx, vals) in self.coeff_br[checkpoint.coeff_br..].iter().rev() {
+      br_flat[idx as usize] = vals;
+    }
+    self.coeff_br.truncate(checkpoint.coeff_br);
+
+    let eob_flat = fc.coeff_base_eob_cdf.as_flattened_mut().as_flattened_mut();
+    for &(idx, vals) in self.coeff_eob[checkpoint.coeff_eob..].iter().rev() {
+      eob_flat[idx as usize] = vals;
+    }
+    self.coeff_eob.truncate(checkpoint.coeff_eob);
+
     self.small.rollback(fc, checkpoint.small);
     self.large.rollback(fc, checkpoint.large);
   }
   pub fn clear(&mut self) {
+    self.coeff_base.clear();
+    self.coeff_br.clear();
+    self.coeff_eob.clear();
     self.small.data.clear();
     self.large.data.clear();
   }
@@ -702,25 +1564,25 @@ mod test {
     let mut log = CDFContextLog::default();
     let checkpoint = log.checkpoint();
 
-    let uv_default = fc.palette_uv_color_index_cdf()[0][0];
-    let y_default = fc.palette_y_color_index_cdf()[6][4];
+    let uv_default = fc.palette_uv_color_index_cdf[0][0];
+    let y_default = fc.palette_y_color_index_cdf[6][4];
 
     // 1. Adapt the UV n=2 row (small partition) FIRST...
     {
-      let uv_row: &[u16; 2] =
-        fc.palette_uv_color_index_cdf()[0][0].first_chunk::<2>().unwrap();
+      let uv_row: *const [u16; 2] =
+        fc.palette_uv_color_index_cdf[0][0].first_chunk::<2>().unwrap();
       let off = fc.offset(uv_row);
       let cdf = log.push(&mut fc, off);
       cdf[0] = cdf[0].wrapping_add(1000);
       cdf[1] += 1;
     }
-    let uv_dirty = fc.palette_uv_color_index_cdf()[0][0];
+    let uv_dirty = fc.palette_uv_color_index_cdf[0][0];
 
     // 2. ...then update the LAST luma color-index row (8 wide -> large
     // partition), whose old fixed-width snapshot would capture the dirty
     // UV words above.
     {
-      let y_row: &[u16; 8] = &fc.palette_y_color_index_cdf()[6][4];
+      let y_row: *const [u16; 8] = &fc.palette_y_color_index_cdf[6][4];
       let off = fc.offset(y_row);
       let cdf = log.push(&mut fc, off);
       cdf[0] = cdf[0].wrapping_add(777);
@@ -733,12 +1595,12 @@ mod test {
     // re-clobbered it with the dirty snapshot.
     log.rollback(&mut fc, &checkpoint);
     std::assert_eq!(
-      fc.palette_y_color_index_cdf()[6][4],
+      fc.palette_y_color_index_cdf[6][4],
       y_default,
       "luma color-index row must restore exactly"
     );
     std::assert_eq!(
-      fc.palette_uv_color_index_cdf()[0][0],
+      fc.palette_uv_color_index_cdf[0][0],
       uv_default,
       "UV color-index row must restore exactly (no cross-field overspill)"
     );
@@ -747,5 +1609,97 @@ mod test {
       uv_default,
       "sanity: the UV row was actually modified mid-log"
     );
+  }
+
+  #[test]
+  fn cdf_resolve_covers_all_fields() {
+    let mut fc = Box::new(CDFContext::new(50));
+    let mut log = CDFContextLog::default();
+    let cp = log.checkpoint();
+
+    macro_rules! check_cdf {
+      ($arr:expr) => {{
+        let off = fc.offset(&$arr);
+        let orig = $arr;
+        {
+          let pushed = log.push(&mut fc, off);
+          pushed[0] = pushed[0].wrapping_add(123);
+        }
+        std::assert_ne!($arr, orig);
+        log.rollback(&mut fc, &cp);
+        std::assert_eq!($arr, orig);
+      }};
+    }
+
+    check_cdf!(fc.comp_bwd_ref_cdf[0][0]);
+    check_cdf!(fc.comp_mode_cdf[0]);
+    check_cdf!(fc.comp_ref_cdf[0][0]);
+    check_cdf!(fc.comp_ref_type_cdf[0]);
+    check_cdf!(fc.dc_sign_cdf[0][0]);
+    check_cdf!(fc.drl_cdfs[0]);
+    check_cdf!(fc.eob_extra_cdf[0][0][0]);
+    check_cdf!(fc.filter_intra_cdfs[0]);
+    check_cdf!(fc.filter_intra_mode_cdf);
+    check_cdf!(fc.intra_inter_cdfs[0]);
+    check_cdf!(fc.intrabc_cdf);
+    check_cdf!(fc.lrf_sgrproj_cdf);
+    check_cdf!(fc.lrf_wiener_cdf);
+    check_cdf!(fc.newmv_cdf[0]);
+    check_cdf!(fc.palette_uv_mode_cdfs[0]);
+    check_cdf!(fc.palette_y_mode_cdfs[0][0]);
+    check_cdf!(fc.refmv_cdf[0]);
+    check_cdf!(fc.single_ref_cdfs[0][0]);
+    check_cdf!(fc.skip_cdfs[0]);
+    check_cdf!(fc.txb_skip_cdf[0][0]);
+    check_cdf!(fc.txfm_partition_cdf[0]);
+    check_cdf!(fc.zeromv_cdf[0]);
+    check_cdf!(fc.tx_size_8x8_cdf[0]);
+    check_cdf!(fc.inter_tx_3_cdf[0]);
+    check_cdf!(fc.coeff_base_eob_cdf[0][0][0]);
+    check_cdf!(fc.lrf_switchable_cdf);
+    check_cdf!(fc.tx_size_cdf[0][0]);
+    check_cdf!(fc.coeff_base_cdf[0][0][0]);
+    check_cdf!(fc.coeff_br_cdf[0][0][0]);
+    check_cdf!(fc.deblock_delta_cdf);
+    check_cdf!(fc.deblock_delta_multi_cdf[0]);
+    check_cdf!(fc.delta_q_cdf);
+    check_cdf!(fc.partition_w8_cdf[0]);
+    check_cdf!(fc.eob_flag_cdf16[0][0]);
+    check_cdf!(fc.intra_tx_2_cdf[0][0]);
+    check_cdf!(fc.eob_flag_cdf32[0][0]);
+    check_cdf!(fc.angle_delta_cdf[0]);
+    check_cdf!(fc.eob_flag_cdf64[0][0]);
+    check_cdf!(fc.intra_tx_1_cdf[0][0]);
+    check_cdf!(fc.palette_y_size_cdf[0]);
+    check_cdf!(fc.palette_uv_size_cdf[0]);
+    check_cdf!(fc.palette_y_color_index_cdf[6][4]);
+    check_cdf!(fc.palette_uv_color_index_cdf[6][4]);
+    check_cdf!(fc.cfl_sign_cdf);
+    check_cdf!(fc.compound_mode_cdf[0]);
+    check_cdf!(fc.eob_flag_cdf128[0][0]);
+    check_cdf!(fc.spatial_segmentation_cdfs[0]);
+    check_cdf!(fc.partition_w128_cdf[0]);
+    check_cdf!(fc.eob_flag_cdf256[0][0]);
+    check_cdf!(fc.eob_flag_cdf512[0][0]);
+    check_cdf!(fc.partition_cdf[0]);
+    check_cdf!(fc.eob_flag_cdf1024[0][0]);
+    check_cdf!(fc.inter_tx_2_cdf[0]);
+    check_cdf!(fc.kf_y_cdf[0][0]);
+    check_cdf!(fc.y_mode_cdf[0]);
+    check_cdf!(fc.uv_mode_cdf[0]);
+    check_cdf!(fc.uv_mode_cfl_cdf[0]);
+    check_cdf!(fc.cfl_alpha_cdf[0]);
+    check_cdf!(fc.inter_tx_1_cdf[0]);
+    check_cdf!(fc.nmv_context.joints_cdf);
+    for i in 0..2 {
+      check_cdf!(fc.nmv_context.comps[i].sign_cdf);
+      check_cdf!(fc.nmv_context.comps[i].class0_hp_cdf);
+      check_cdf!(fc.nmv_context.comps[i].hp_cdf);
+      check_cdf!(fc.nmv_context.comps[i].class0_cdf);
+      check_cdf!(fc.nmv_context.comps[i].bits_cdf[0]);
+      check_cdf!(fc.nmv_context.comps[i].class0_fp_cdf[0]);
+      check_cdf!(fc.nmv_context.comps[i].fp_cdf);
+      check_cdf!(fc.nmv_context.comps[i].classes_cdf);
+    }
   }
 }
