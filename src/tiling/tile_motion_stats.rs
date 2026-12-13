@@ -34,6 +34,7 @@ pub(crate) struct TileMEStatsScatter<'a> {
   pub(crate) y: usize,
   pub(crate) cols: usize,
   pub(crate) rows: usize,
+  pub(crate) initial: Vec<MEStats>,
 }
 
 /// Mutable tiled view of `FrameMEStats`
@@ -86,6 +87,25 @@ impl<'a> TileMEStatsMut<'a> {
 impl Drop for TileMEStatsMut<'_> {
   fn drop(&mut self) {
     if let Some(scatter) = self.scatter.take() {
+      let mut any_changed = false;
+      'scan: for row in 0..scatter.rows {
+        let src_start = row * self.stride;
+        let init_start = row * scatter.cols;
+        for col in 0..scatter.cols {
+          let cur = self.data[src_start + col];
+          let init = scatter.initial[init_start + col];
+          if cur.mv.row != init.mv.row
+            || cur.mv.col != init.mv.col
+            || cur.normalized_sad != init.normalized_sad
+          {
+            any_changed = true;
+            break 'scan;
+          }
+        }
+      }
+      if !any_changed {
+        return;
+      }
       let mut guard =
         scatter.target.write().unwrap_or_else(PoisonError::into_inner);
       let fmvs = &mut guard[scatter.rf];
@@ -93,9 +113,18 @@ impl Drop for TileMEStatsMut<'_> {
       let dst = fmvs.stats_slice_mut();
       for row in 0..scatter.rows {
         let src_start = row * self.stride;
+        let init_start = row * scatter.cols;
         let dst_start = (scatter.y + row) * dst_stride + scatter.x;
-        dst[dst_start..dst_start + scatter.cols]
-          .copy_from_slice(&self.data[src_start..src_start + scatter.cols]);
+        for col in 0..scatter.cols {
+          let cur = self.data[src_start + col];
+          let init = scatter.initial[init_start + col];
+          if cur.mv.row != init.mv.row
+            || cur.mv.col != init.mv.col
+            || cur.normalized_sad != init.normalized_sad
+          {
+            dst[dst_start + col] = cur;
+          }
+        }
       }
     }
   }

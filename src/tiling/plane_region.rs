@@ -513,12 +513,12 @@ impl<T: Pixel> PlaneRegionMut<'_, T> {
     PlaneRegionMut::from_parts(data, self.plane_cfg, absolute_rect)
   }
 
-  /// Return an equivalent `PlaneRegion` with origin homed to 0,0.
+  /// Return an equivalent `PlaneRegionMut` with origin homed to 0,0.
   #[inline(always)]
-  pub fn home(&self) -> PlaneRegion<'_, T> {
+  pub fn home(&mut self) -> PlaneRegionMut<'_, T> {
     let home_rect =
       Rect { x: 0, y: 0, width: self.rect.width, height: self.rect.height };
-    PlaneRegion { data: self.data, plane_cfg: self.plane_cfg, rect: home_rect }
+    PlaneRegionMut::from_parts(self.data, self.plane_cfg, home_rect)
   }
 
   #[inline(always)]
@@ -871,14 +871,16 @@ fn plane_region_home_borrows_const() {
 }
 
 #[test]
-fn plane_region_mut_home_borrows_const() {
+fn plane_region_mut_home_mutates_and_reuses_self() {
   let mut p = Plane::<u8>::new(16, 16, 0, 0, 0, 0);
   let mut pr =
     PlaneRegionMut::new(&mut p, Rect { x: 4, y: 4, width: 8, height: 8 });
   {
-    let h = pr.home();
+    let mut h = pr.home();
     assert_eq!(*h.rect(), Rect { x: 0, y: 0, width: 8, height: 8 });
+    h[0][0] = 77;
   }
-  pr[0][0] = 77;
-  assert_eq!(pr.home()[0][0], 77);
+  assert_eq!(pr[0][0], 77);
+  pr[0][1] = 88;
+  assert_eq!(pr.home()[0][1], 88);
 }

@@ -20,6 +20,7 @@ pub struct CDFContextCheckpoint {
   coeff_eob: usize,
   small: usize,
   large: usize,
+  interleaved: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -698,8 +699,9 @@ impl CDFContext {
         };
         const ELEM_BYTES: usize = 2 * $len;
         let rel = byte_offset.wrapping_sub(OFF);
-        if rel < SIZE {
-          // `rel < SIZE` proves `rel / ELEM_BYTES < SIZE / ELEM_BYTES == flat.len()`,
+        if rel < SIZE && rel.is_multiple_of(ELEM_BYTES) {
+          // `rel < SIZE` and `rel % ELEM_BYTES == 0` prove
+          // `rel / ELEM_BYTES < SIZE / ELEM_BYTES == flat.len()`,
           // and `CDF_LEN == $len` statically elides the array conversion.
           let idx = rel / ELEM_BYTES;
           return flat_chunks!(self.$field, $dim)[idx]
@@ -778,7 +780,7 @@ impl CDFContext {
           sz(|c| &c.$field)
         };
         let rel = offset.wrapping_sub(OFF);
-        if rel < SIZE {
+        if rel < SIZE && rel.is_multiple_of(2 * $len) {
           let src: &[u16; $len] = entry[..$len].try_into().unwrap();
           self.$field[rel / (2 * $len)] = *src;
           return;
@@ -793,7 +795,7 @@ impl CDFContext {
           sz(|c| &c.$field)
         };
         let rel = offset.wrapping_sub(OFF);
-        if rel < SIZE {
+        if rel < SIZE && rel.is_multiple_of(2 * $len) {
           let src: &[u16; $len] = entry[..$len].try_into().unwrap();
           self.$field.as_flattened_mut()[rel / (2 * $len)] = *src;
           return;
@@ -808,7 +810,7 @@ impl CDFContext {
           sz(|c| &c.$field)
         };
         let rel = offset.wrapping_sub(OFF);
-        if rel < SIZE {
+        if rel < SIZE && rel.is_multiple_of(2 * $len) {
           let src: &[u16; $len] = entry[..$len].try_into().unwrap();
           self.$field.as_flattened_mut().as_flattened_mut()
             [rel / (2 * $len)] = *src;
@@ -863,7 +865,7 @@ impl CDFContext {
           sz(|c| &c.$field)
         };
         let rel = offset.wrapping_sub(OFF);
-        if rel < SIZE {
+        if rel < SIZE && rel.is_multiple_of(2 * $len) {
           let src: &[u16; $len] = entry[..$len].try_into().unwrap();
           flat_chunks!(self.$field, $dim)[rel / (2 * $len)] = *src;
           return;
@@ -1304,15 +1306,19 @@ pub struct ContextWriterCheckpoint {
 /// constant defaults, which is why luma-only palette streams never hit it).
 struct CDFContextLogPartition<const ENTRY_LEN: usize> {
   pub data: Vec<[u16; ENTRY_LEN]>,
+  pub seq: Vec<u32>,
 }
 
 impl<const ENTRY_LEN: usize> CDFContextLogPartition<ENTRY_LEN> {
   fn new(capacity: usize) -> Self {
-    Self { data: Vec::with_capacity(capacity) }
+    Self {
+      data: Vec::with_capacity(capacity),
+      seq: Vec::with_capacity(capacity),
+    }
   }
   #[inline(always)]
   fn push_slice<const CDF_LEN: usize>(
-    &mut self, slice: &[u16; CDF_LEN], byte_offset: usize,
+    &mut self, slice: &[u16; CDF_LEN], byte_offset: usize, seq: u32,
   ) {
     debug_assert!(CDF_LEN + 2 <= ENTRY_LEN);
     debug_assert!(byte_offset <= <u16>::MAX.into());
@@ -1321,93 +1327,58 @@ impl<const ENTRY_LEN: usize> CDFContextLogPartition<ENTRY_LEN> {
     entry[ENTRY_LEN - 2] = byte_offset as u16;
     entry[ENTRY_LEN - 1] = CDF_LEN as u16;
     self.data.push(entry);
+    self.seq.push(seq);
   }
   #[inline(always)]
   fn push<'a, const CDF_LEN: usize>(
-    &mut self, fc: &'a mut CDFContext, cdf: CDFOffset<CDF_LEN>,
+    &mut self, fc: &'a mut CDFContext, cdf: CDFOffset<CDF_LEN>, seq: u32,
   ) -> &'a mut [u16; CDF_LEN] {
     debug_assert!(CDF_LEN + 2 <= ENTRY_LEN);
     debug_assert!(cdf.offset <= <u16>::MAX.into());
     let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
-    self.push_slice(slice, cdf.offset);
+    self.push_slice(slice, cdf.offset, seq);
     slice
   }
   #[inline(always)]
-  fn rollback(&mut self, fc: &mut CDFContext, checkpoint: usize) {
-    if ENTRY_LEN <= CDF_LEN_SMALL + 2 {
-      const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
-        std::mem::size_of::<T>()
-      }
-      const COEFF_BASE_OFF: usize =
-        std::mem::offset_of!(CDFContext, coeff_base_cdf);
-      const COEFF_BASE_SIZE: usize = sz(|c| &c.coeff_base_cdf);
-      const COEFF_BR_OFF: usize =
-        std::mem::offset_of!(CDFContext, coeff_br_cdf);
-      const COEFF_BR_SIZE: usize = sz(|c| &c.coeff_br_cdf);
-      const COEFF_EOB_OFF: usize =
-        std::mem::offset_of!(CDFContext, coeff_base_eob_cdf);
-      const COEFF_EOB_SIZE: usize = sz(|c| &c.coeff_base_eob_cdf);
-      for entry in self.data[checkpoint..].iter().rev() {
-        let offset = entry[ENTRY_LEN - 2] as usize;
-        let cdf_len = entry[ENTRY_LEN - 1] as usize;
-        debug_assert!(cdf_len + 2 <= ENTRY_LEN);
-        if cdf_len == 4 {
-          let rel_base = offset.wrapping_sub(COEFF_BASE_OFF);
-          if rel_base < COEFF_BASE_SIZE {
-            fc.coeff_base_cdf.as_flattened_mut().as_flattened_mut()
-              [rel_base >> 3] = [entry[0], entry[1], entry[2], entry[3]];
-            continue;
-          }
-          let rel_br = offset.wrapping_sub(COEFF_BR_OFF);
-          if rel_br < COEFF_BR_SIZE {
-            fc.coeff_br_cdf.as_flattened_mut().as_flattened_mut()
-              [rel_br >> 3] = [entry[0], entry[1], entry[2], entry[3]];
-            continue;
-          }
-        } else if cdf_len == 3 {
-          let rel_eob = offset.wrapping_sub(COEFF_EOB_OFF);
-          if rel_eob < COEFF_EOB_SIZE {
-            fc.coeff_base_eob_cdf.as_flattened_mut().as_flattened_mut()
-              [rel_eob / 6] = [entry[0], entry[1], entry[2]];
-            continue;
-          }
-        }
-        fc.rollback_small_other(
-          offset,
-          cdf_len,
-          [entry[0], entry[1], entry[2], entry[3]],
-        );
-      }
-    } else {
-      for entry in self.data[checkpoint..].iter().rev() {
-        let offset = entry[ENTRY_LEN - 2] as usize;
-        let cdf_len = entry[ENTRY_LEN - 1] as usize;
-        debug_assert!(cdf_len + 2 <= ENTRY_LEN);
-        fc.rollback_large_entry(offset, cdf_len, &entry[..cdf_len]);
-      }
-    }
-    self.data.truncate(checkpoint);
+  fn truncate(&mut self, len: usize) {
+    self.data.truncate(len);
+    self.seq.truncate(len);
+  }
+  fn clear(&mut self) {
+    self.data.clear();
+    self.seq.clear();
   }
 }
 
 const CDF_LEN_SMALL: usize = 4;
 
+enum InterleavedEntry {
+  CoeffBase { idx: u16, vals: [u16; 4] },
+  CoeffBr { idx: u16, vals: [u16; BR_CDF_SIZE] },
+  CoeffEob { idx: u16, vals: [u16; 3] },
+  Generic { offset: u16, len: u16, vals: [u16; CDF_LEN_MAX] },
+}
+
 pub struct CDFContextLog {
+  seq: u32,
   coeff_base: Vec<(u16, [u16; 4])>,
   coeff_br: Vec<(u16, [u16; BR_CDF_SIZE])>,
   coeff_eob: Vec<(u16, [u16; 3])>,
   small: CDFContextLogPartition<{ CDF_LEN_SMALL + 2 }>,
   large: CDFContextLogPartition<{ CDF_LEN_MAX + 2 }>,
+  interleaved: Vec<InterleavedEntry>,
 }
 
 impl Default for CDFContextLog {
   fn default() -> Self {
     Self {
+      seq: 0,
       coeff_base: Vec::with_capacity(1 << 16),
       coeff_br: Vec::with_capacity(1 << 13),
       coeff_eob: Vec::with_capacity(1 << 12),
       small: CDFContextLogPartition::new(1 << 13),
       large: CDFContextLogPartition::new(1 << 9),
+      interleaved: Vec::new(),
     }
   }
 }
@@ -1420,21 +1391,127 @@ impl CDFContextLog {
       coeff_eob: self.coeff_eob.len(),
       small: self.small.data.len(),
       large: self.large.data.len(),
+      interleaved: self.interleaved.len(),
     }
   }
   #[inline(always)]
+  fn next_seq(&mut self) -> u32 {
+    self.seq += 1;
+    self.seq
+  }
+  #[cold]
+  #[inline(never)]
+  fn push_interleaved_coeff_base(&mut self, idx: usize, cdf: &[u16; 4]) {
+    self
+      .interleaved
+      .push(InterleavedEntry::CoeffBase { idx: idx as u16, vals: *cdf });
+  }
+  #[cold]
+  #[inline(never)]
+  fn push_interleaved_coeff_br(
+    &mut self, idx: usize, cdf: &[u16; BR_CDF_SIZE],
+  ) {
+    self
+      .interleaved
+      .push(InterleavedEntry::CoeffBr { idx: idx as u16, vals: *cdf });
+  }
+  #[cold]
+  #[inline(never)]
+  fn push_interleaved_coeff_eob(&mut self, idx: usize, cdf: &[u16; 3]) {
+    self
+      .interleaved
+      .push(InterleavedEntry::CoeffEob { idx: idx as u16, vals: *cdf });
+  }
+  #[cold]
+  #[inline(never)]
+  fn push_interleaved_generic<'a, const CDF_LEN: usize>(
+    &mut self, fc: &'a mut CDFContext, cdf: CDFOffset<CDF_LEN>,
+  ) -> &'a mut [u16; CDF_LEN] {
+    debug_assert!(CDF_LEN <= CDF_LEN_MAX);
+    debug_assert!(cdf.offset <= <u16>::MAX.into());
+    let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
+    let mut vals = [0u16; CDF_LEN_MAX];
+    vals[..CDF_LEN].copy_from_slice(slice);
+    self.interleaved.push(InterleavedEntry::Generic {
+      offset: cdf.offset as u16,
+      len: CDF_LEN as u16,
+      vals,
+    });
+    slice
+  }
+  #[cold]
+  #[inline(never)]
+  fn push_coeff_from_generic<'a, const CDF_LEN: usize>(
+    &mut self, fc: &'a mut CDFContext, cdf: CDFOffset<CDF_LEN>,
+  ) -> &'a mut [u16; CDF_LEN] {
+    const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+      std::mem::size_of::<T>()
+    }
+    const COEFF_EOB_OFF: usize =
+      std::mem::offset_of!(CDFContext, coeff_base_eob_cdf);
+    const COEFF_EOB_SIZE: usize = sz(|c| &c.coeff_base_eob_cdf);
+    const COEFF_BASE_OFF: usize =
+      std::mem::offset_of!(CDFContext, coeff_base_cdf);
+    const COEFF_BASE_SIZE: usize = sz(|c| &c.coeff_base_cdf);
+    const COEFF_BR_OFF: usize = std::mem::offset_of!(CDFContext, coeff_br_cdf);
+    const COEFF_BR_SIZE: usize = sz(|c| &c.coeff_br_cdf);
+
+    if CDF_LEN == 4 {
+      let rel_base = cdf.offset.wrapping_sub(COEFF_BASE_OFF);
+      if rel_base < COEFF_BASE_SIZE && (rel_base & 7) == 0 {
+        let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
+        self.coeff_base.push((
+          (rel_base >> 3) as u16,
+          [slice[0], slice[1], slice[2], slice[3]],
+        ));
+        return slice;
+      }
+      let rel_br = cdf.offset.wrapping_sub(COEFF_BR_OFF);
+      if rel_br < COEFF_BR_SIZE && (rel_br & 7) == 0 {
+        let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
+        self.coeff_br.push((
+          (rel_br >> 3) as u16,
+          [slice[0], slice[1], slice[2], slice[3]],
+        ));
+        return slice;
+      }
+    } else if CDF_LEN == 3 {
+      let rel_eob = cdf.offset.wrapping_sub(COEFF_EOB_OFF);
+      if rel_eob < COEFF_EOB_SIZE && rel_eob.is_multiple_of(6) {
+        let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
+        self
+          .coeff_eob
+          .push(((rel_eob / 6) as u16, [slice[0], slice[1], slice[2]]));
+        return slice;
+      }
+    }
+    self.push_interleaved_generic(fc, cdf)
+  }
+  #[inline(always)]
   pub(crate) fn push_coeff_base(&mut self, idx: usize, cdf: &[u16; 4]) {
-    self.coeff_base.push((idx as u16, *cdf));
+    if self.interleaved.is_empty() {
+      self.coeff_base.push((idx as u16, *cdf));
+    } else {
+      self.push_interleaved_coeff_base(idx, cdf);
+    }
   }
   #[inline(always)]
   pub(crate) fn push_coeff_br(
     &mut self, idx: usize, cdf: &[u16; BR_CDF_SIZE],
   ) {
-    self.coeff_br.push((idx as u16, *cdf));
+    if self.interleaved.is_empty() {
+      self.coeff_br.push((idx as u16, *cdf));
+    } else {
+      self.push_interleaved_coeff_br(idx, cdf);
+    }
   }
   #[inline(always)]
   pub(crate) fn push_coeff_eob(&mut self, idx: usize, cdf: &[u16; 3]) {
-    self.coeff_eob.push((idx as u16, *cdf));
+    if self.interleaved.is_empty() {
+      self.coeff_eob.push((idx as u16, *cdf));
+    } else {
+      self.push_interleaved_coeff_eob(idx, cdf);
+    }
   }
   #[inline(always)]
   pub fn push<'a, const CDF_LEN: usize>(
@@ -1456,43 +1533,152 @@ impl CDFContextLog {
       );
       assert!(size_of::<CDFContext>() <= <u16>::MAX as usize);
     }
-    if CDF_LEN <= CDF_LEN_SMALL {
-      self.small.push(fc, cdf)
-    } else {
-      self.large.push(fc, cdf)
+    if !self.interleaved.is_empty() {
+      return self.push_interleaved_generic(fc, cdf);
     }
+    const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+      std::mem::size_of::<T>()
+    }
+    const COEFF_EOB_OFF: usize =
+      std::mem::offset_of!(CDFContext, coeff_base_eob_cdf);
+    const COEFF_EOB_SIZE: usize = sz(|c| &c.coeff_base_eob_cdf);
+    const COEFF_BASE_OFF: usize =
+      std::mem::offset_of!(CDFContext, coeff_base_cdf);
+    const COEFF_BASE_SIZE: usize = sz(|c| &c.coeff_base_cdf);
+    const COEFF_BR_OFF: usize = std::mem::offset_of!(CDFContext, coeff_br_cdf);
+    const COEFF_BR_SIZE: usize = sz(|c| &c.coeff_br_cdf);
+
+    let start = cdf.offset;
+    let end = start + 2 * CDF_LEN;
+    if (end > COEFF_EOB_OFF && start < COEFF_EOB_OFF + COEFF_EOB_SIZE)
+      || (end > COEFF_BASE_OFF && start < COEFF_BASE_OFF + COEFF_BASE_SIZE)
+      || (end > COEFF_BR_OFF && start < COEFF_BR_OFF + COEFF_BR_SIZE)
+    {
+      return self.push_coeff_from_generic(fc, cdf);
+    }
+    let seq = self.next_seq();
+    if CDF_LEN <= CDF_LEN_SMALL {
+      self.small.push(fc, cdf, seq)
+    } else {
+      self.large.push(fc, cdf, seq)
+    }
+  }
+  #[inline(always)]
+  fn rollback_small_one(
+    fc: &mut CDFContext, entry: &[u16; CDF_LEN_SMALL + 2],
+  ) {
+    let offset = entry[CDF_LEN_SMALL] as usize;
+    let cdf_len = entry[CDF_LEN_SMALL + 1] as usize;
+    debug_assert!(cdf_len <= CDF_LEN_SMALL);
+    fc.rollback_small_other(
+      offset,
+      cdf_len,
+      [entry[0], entry[1], entry[2], entry[3]],
+    );
+  }
+  #[inline(always)]
+  fn rollback_large_one(fc: &mut CDFContext, entry: &[u16; CDF_LEN_MAX + 2]) {
+    let offset = entry[CDF_LEN_MAX] as usize;
+    let cdf_len = entry[CDF_LEN_MAX + 1] as usize;
+    debug_assert!(cdf_len <= CDF_LEN_MAX);
+    fc.rollback_large_entry(offset, cdf_len, &entry[..cdf_len]);
+  }
+  #[cold]
+  #[inline(never)]
+  fn rollback_interleaved_tail(
+    &mut self, fc: &mut CDFContext, checkpoint: usize,
+  ) {
+    for item in self.interleaved[checkpoint..].iter().rev() {
+      match item {
+        InterleavedEntry::CoeffBase { idx, vals } => {
+          fc.coeff_base_cdf.as_flattened_mut().as_flattened_mut()
+            [*idx as usize] = *vals;
+        }
+        InterleavedEntry::CoeffBr { idx, vals } => {
+          fc.coeff_br_cdf.as_flattened_mut().as_flattened_mut()
+            [*idx as usize] = *vals;
+        }
+        InterleavedEntry::CoeffEob { idx, vals } => {
+          fc.coeff_base_eob_cdf.as_flattened_mut().as_flattened_mut()
+            [*idx as usize] = *vals;
+        }
+        InterleavedEntry::Generic { offset, len, vals } => {
+          let offset = *offset as usize;
+          let len = *len as usize;
+          if len <= CDF_LEN_SMALL {
+            fc.rollback_small_other(
+              offset,
+              len,
+              [vals[0], vals[1], vals[2], vals[3]],
+            );
+          } else {
+            fc.rollback_large_entry(offset, len, &vals[..len]);
+          }
+        }
+      }
+    }
+    self.interleaved.truncate(checkpoint);
   }
   #[inline(always)]
   pub fn rollback(
     &mut self, fc: &mut CDFContext, checkpoint: &CDFContextCheckpoint,
   ) {
-    let base_flat = fc.coeff_base_cdf.as_flattened_mut().as_flattened_mut();
-    for &(idx, vals) in self.coeff_base[checkpoint.coeff_base..].iter().rev() {
-      base_flat[idx as usize] = vals;
+    if self.interleaved.len() > checkpoint.interleaved {
+      self.rollback_interleaved_tail(fc, checkpoint.interleaved);
     }
-    self.coeff_base.truncate(checkpoint.coeff_base);
 
-    let br_flat = fc.coeff_br_cdf.as_flattened_mut().as_flattened_mut();
-    for &(idx, vals) in self.coeff_br[checkpoint.coeff_br..].iter().rev() {
-      br_flat[idx as usize] = vals;
+    if self.coeff_base.len() > checkpoint.coeff_base {
+      let base_flat = fc.coeff_base_cdf.as_flattened_mut().as_flattened_mut();
+      for &(idx, vals) in self.coeff_base[checkpoint.coeff_base..].iter().rev()
+      {
+        base_flat[idx as usize] = vals;
+      }
+      self.coeff_base.truncate(checkpoint.coeff_base);
     }
-    self.coeff_br.truncate(checkpoint.coeff_br);
-
-    let eob_flat = fc.coeff_base_eob_cdf.as_flattened_mut().as_flattened_mut();
-    for &(idx, vals) in self.coeff_eob[checkpoint.coeff_eob..].iter().rev() {
-      eob_flat[idx as usize] = vals;
+    if self.coeff_br.len() > checkpoint.coeff_br {
+      let br_flat = fc.coeff_br_cdf.as_flattened_mut().as_flattened_mut();
+      for &(idx, vals) in self.coeff_br[checkpoint.coeff_br..].iter().rev() {
+        br_flat[idx as usize] = vals;
+      }
+      self.coeff_br.truncate(checkpoint.coeff_br);
     }
-    self.coeff_eob.truncate(checkpoint.coeff_eob);
+    if self.coeff_eob.len() > checkpoint.coeff_eob {
+      let eob_flat =
+        fc.coeff_base_eob_cdf.as_flattened_mut().as_flattened_mut();
+      for &(idx, vals) in self.coeff_eob[checkpoint.coeff_eob..].iter().rev() {
+        eob_flat[idx as usize] = vals;
+      }
+      self.coeff_eob.truncate(checkpoint.coeff_eob);
+    }
 
-    self.small.rollback(fc, checkpoint.small);
-    self.large.rollback(fc, checkpoint.large);
+    let mut i_small = self.small.data.len();
+    let mut i_large = self.large.data.len();
+    while i_small > checkpoint.small && i_large > checkpoint.large {
+      if self.small.seq[i_small - 1] >= self.large.seq[i_large - 1] {
+        i_small -= 1;
+        Self::rollback_small_one(fc, &self.small.data[i_small]);
+      } else {
+        i_large -= 1;
+        Self::rollback_large_one(fc, &self.large.data[i_large]);
+      }
+    }
+    for entry in self.small.data[checkpoint.small..i_small].iter().rev() {
+      Self::rollback_small_one(fc, entry);
+    }
+    for entry in self.large.data[checkpoint.large..i_large].iter().rev() {
+      Self::rollback_large_one(fc, entry);
+    }
+    self.small.truncate(checkpoint.small);
+    self.large.truncate(checkpoint.large);
   }
   pub fn clear(&mut self) {
+    self.seq = 0;
     self.coeff_base.clear();
     self.coeff_br.clear();
     self.coeff_eob.clear();
-    self.small.data.clear();
-    self.large.data.clear();
+    self.small.clear();
+    self.large.clear();
+    self.interleaved.clear();
   }
 }
 
@@ -1733,5 +1919,103 @@ mod test {
       [111, 222, 555, 666],
       "2-word rollback must restore only the saved prefix and preserve trailing words"
     );
+  }
+
+  #[test]
+  fn cdf_log_rollback_unaligned_coeff_base_slice() {
+    let mut fc = Box::new(CDFContext::new(50));
+    let mut log = CDFContextLog::default();
+    let cp = log.checkpoint();
+
+    fc.coeff_base_cdf[0][0][0] = [10, 11, 12, 13];
+    fc.coeff_base_cdf[0][0][1] = [14, 15, 16, 17];
+    {
+      let unaligned: &[u16; 4] =
+        fc.coeff_base_cdf[0][0].as_flattened()[1..5].try_into().unwrap();
+      let off = fc.offset(unaligned);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [90, 91, 92, 93];
+    }
+    std::assert_eq!(fc.coeff_base_cdf[0][0][0], [10, 90, 91, 92]);
+    std::assert_eq!(fc.coeff_base_cdf[0][0][1], [93, 15, 16, 17]);
+
+    log.rollback(&mut fc, &cp);
+    std::assert_eq!(fc.coeff_base_cdf[0][0][0], [10, 11, 12, 13]);
+    std::assert_eq!(fc.coeff_base_cdf[0][0][1], [14, 15, 16, 17]);
+  }
+
+  #[test]
+  fn cdf_log_rollback_interleaved_coeff_and_generic_lifo() {
+    let mut fc = Box::new(CDFContext::new(50));
+    let mut log = CDFContextLog::default();
+    let cp = log.checkpoint();
+
+    fc.coeff_base_cdf[0][0][0] = [10, 20, 30, 40];
+    // 1. Specialized push_coeff_base saves [10, 20, 30, 40], mutates to [11, 21, 31, 41].
+    {
+      let (cdf, idx) = fc.coeff_base_mut_idx(0, 0, 0);
+      log.push_coeff_base(idx, cdf);
+      *cdf = [11, 21, 31, 41];
+    }
+    // 2. Generic push() on same row saves [11, 21, 31, 41], mutates to [99, 98, 97, 96].
+    {
+      let off = fc.offset(&fc.coeff_base_cdf[0][0][0]);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [99, 98, 97, 96];
+    }
+
+    // Rollback must replay step 2 ([11,21,31,41]) BEFORE step 1 ([10,20,30,40]).
+    log.rollback(&mut fc, &cp);
+    std::assert_eq!(fc.coeff_base_cdf[0][0][0], [10, 20, 30, 40]);
+
+    // Case B: push_coeff_base -> 2-word partial push -> push_coeff_base -> rollback.
+    let cp2 = log.checkpoint();
+    fc.coeff_base_cdf[0][0][0] = [10, 20, 30, 40];
+    {
+      let (cdf, idx) = fc.coeff_base_mut_idx(0, 0, 0);
+      log.push_coeff_base(idx, cdf);
+      *cdf = [11, 21, 31, 41];
+    }
+    {
+      let partial: *const [u16; 2] =
+        fc.coeff_base_cdf[0][0][0].first_chunk::<2>().unwrap();
+      let off = fc.offset(partial);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [77, 88];
+    }
+    {
+      let (cdf, idx) = fc.coeff_base_mut_idx(0, 0, 0);
+      log.push_coeff_base(idx, cdf);
+      *cdf = [99, 98, 97, 96];
+    }
+    log.rollback(&mut fc, &cp2);
+    std::assert_eq!(fc.coeff_base_cdf[0][0][0], [10, 20, 30, 40]);
+
+    // Case C: interleaved small + large on overlapping non-coeff words -> rollback.
+    let cp3 = log.checkpoint();
+    let orig_part = fc.partition_cdf[0];
+    {
+      let sub: *const [u16; 2] =
+        fc.partition_cdf[0].first_chunk::<2>().unwrap();
+      let off = fc.offset(sub);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [1, 2];
+    }
+    {
+      let off = fc.offset(&fc.partition_cdf[0]);
+      let cdf = log.push(&mut fc, off);
+      cdf[0] = 3;
+      cdf[1] = 4;
+      cdf[9] = 5;
+    }
+    {
+      let sub: *const [u16; 2] =
+        fc.partition_cdf[0].first_chunk::<2>().unwrap();
+      let off = fc.offset(sub);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [6, 7];
+    }
+    log.rollback(&mut fc, &cp3);
+    std::assert_eq!(fc.partition_cdf[0], orig_part);
   }
 }

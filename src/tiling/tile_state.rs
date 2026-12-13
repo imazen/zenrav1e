@@ -46,11 +46,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 ///
 /// Some others (like `rec`) are written tile-wise, but must be accessible
 /// frame-wise once the tile views vanish (e.g. for deblocking).
-pub(crate) type RecPlaneTarget<'a, T> =
-  Option<(Arc<Mutex<&'a mut Plane<T>>>, Rect)>;
+pub(crate) struct RecScatterEntry<'a, T: Pixel> {
+  pub(crate) scratch_addr: usize,
+  pub(crate) target: Arc<Mutex<&'a mut Plane<T>>>,
+  pub(crate) rect: Rect,
+}
 
 pub(crate) struct TileRecScatter<'a, T: Pixel> {
-  pub(crate) targets: [RecPlaneTarget<'a, T>; MAX_PLANES],
+  pub(crate) entries: Arc<Mutex<Vec<RecScatterEntry<'a, T>>>>,
 }
 
 impl<T: Pixel> std::fmt::Debug for TileRecScatter<'_, T> {
@@ -116,20 +119,38 @@ pub struct TileStateMut<'a, T: Pixel> {
 impl<T: Pixel> Drop for TileStateMut<'_, T> {
   fn drop(&mut self) {
     if let Some(scatter) = self.rec_scatter.take() {
-      for (p, slot) in scatter.targets.into_iter().enumerate() {
-        let Some((target, rect)) = slot else { continue };
+      for p in 0..MAX_PLANES {
         let src = &self.rec.planes[p];
         if src.is_null() {
           continue;
         }
-        let mut plane = target.lock().unwrap_or_else(PoisonError::into_inner);
+        let addr = src.data_ptr() as usize;
+        let entry_opt = {
+          let mut entries =
+            scatter.entries.lock().unwrap_or_else(PoisonError::into_inner);
+          entries
+            .iter()
+            .position(|e| e.scratch_addr == addr)
+            .map(|pos| entries.swap_remove(pos))
+        };
+        let Some(entry) = entry_opt else { continue };
+        let src_rect = src.rect();
+        if src_rect.width != entry.rect.width
+          || src_rect.height != entry.rect.height
+        {
+          continue;
+        }
+        let mut plane =
+          entry.target.lock().unwrap_or_else(PoisonError::into_inner);
         let dst_stride = plane.cfg.stride;
-        let dx = (plane.cfg.xorigin as isize + rect.x) as usize;
-        let dy = (plane.cfg.yorigin as isize + rect.y) as usize;
-        for (row, src_row) in src.rows_iter().take(rect.height).enumerate() {
+        let dx = (plane.cfg.xorigin as isize + entry.rect.x) as usize;
+        let dy = (plane.cfg.yorigin as isize + entry.rect.y) as usize;
+        for (row, src_row) in
+          src.rows_iter().take(entry.rect.height).enumerate()
+        {
           let dst_start = (dy + row) * dst_stride + dx;
-          plane.data[dst_start..dst_start + rect.width]
-            .copy_from_slice(&src_row[..rect.width]);
+          plane.data[dst_start..dst_start + entry.rect.width]
+            .copy_from_slice(&src_row[..entry.rect.width]);
         }
       }
     }
