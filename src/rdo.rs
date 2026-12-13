@@ -11,7 +11,6 @@
 #![allow(non_camel_case_types)]
 
 use std::fmt;
-use std::mem::MaybeUninit;
 use std::sync::Arc;
 
 use arrayvec::*;
@@ -47,12 +46,12 @@ use crate::partition::*;
 use crate::predict::{
   AngleDelta, FilterIntraMode, IntraEdgeFilterParameters, IntraParam,
   PredictionMode, RAV1E_INTER_COMPOUND_MODES, RAV1E_INTER_MODES_MINIMAL,
-  RAV1E_INTRA_MODES, luma_ac,
+  RAV1E_INTRA_MODES, luma_ac, new_ac_buf,
 };
 use crate::rdo_tables::*;
 use crate::tiling::*;
 use crate::transform::{RAV1E_TX_TYPES, TxSet, TxSize, TxType};
-use crate::util::{Aligned, CastFromPrimitive, Pixel, init_slice_repeat_mut};
+use crate::util::{Aligned, CastFromPrimitive, Pixel};
 use crate::write_tx_blocks;
 use crate::write_tx_tree;
 use crate::{encode_block_post_cdef, encode_block_pre_cdef};
@@ -218,14 +217,25 @@ pub fn sse_wxh<T: Pixel, F: Fn(Area, BlockSize) -> DistortionScale>(
   // It should also be noted that the current copy code does not auto-vectorize.
 
   // Copy biases into a buffer.
-  let mut buf_storage = Aligned::new(
-    [MaybeUninit::<u32>::uninit(); 128 / CHUNK_SIZE * 128 / CHUNK_SIZE],
-  );
   let buf_stride = n_imp_blocks_w.next_power_of_two();
-  let buf = init_slice_repeat_mut(
-    &mut buf_storage.data[..buf_stride * n_imp_blocks_h],
-    0,
-  );
+  let buf_len = buf_stride * n_imp_blocks_h;
+  let mut buf_sm;
+  let mut buf_md;
+  let mut buf_lg;
+  let mut buf_xl;
+  let buf: &mut [u32] = if buf_len <= 16 {
+    buf_sm = Aligned::new([0u32; 16]);
+    &mut buf_sm.data[..buf_len]
+  } else if buf_len <= 64 {
+    buf_md = Aligned::new([0u32; 64]);
+    &mut buf_md.data[..buf_len]
+  } else if buf_len <= 256 {
+    buf_lg = Aligned::new([0u32; 256]);
+    &mut buf_lg.data[..buf_len]
+  } else {
+    buf_xl = Aligned::new([0u32; 128 / CHUNK_SIZE * 128 / CHUNK_SIZE]);
+    &mut buf_xl.data[..buf_len]
+  };
 
   for block_y in 0..n_imp_blocks_h {
     for block_x in 0..n_imp_blocks_w {
@@ -1778,7 +1788,7 @@ fn intra_frame_rdo_mode_decision<T: Pixel>(
     let satds = {
       // FIXME: If tx partition is used, this whole sads block should be fixed
       let tx_size = bsize.tx_size();
-      let mut edge_buf = Aligned::uninit_array();
+      let mut edge_buf = Aligned::zeroed();
       let edge_buf = {
         let rec = &ts.rec.planes[0].as_const();
         let po = tile_bo.plane_offset(rec.plane_cfg);
@@ -2754,7 +2764,7 @@ pub fn rdo_cfl_alpha<T: Pixel>(
   if visible_tx_w == 0 || visible_tx_h == 0 {
     return None;
   };
-  let mut ac = Aligned::<[MaybeUninit<i16>; 32 * 32]>::uninit_array();
+  let mut ac = new_ac_buf();
   let ac = luma_ac(&mut ac.data, ts, tile_bo, bsize, luma_tx_size, fi);
   let best_alpha: ArrayVec<i16, 2> = (1..3)
     .map(|p| {
@@ -2763,7 +2773,7 @@ pub fn rdo_cfl_alpha<T: Pixel>(
       let rec = &mut ts.rec.planes[p];
       let input = &ts.input_tile.planes[p];
       let po = tile_bo.plane_offset(rec.plane_cfg);
-      let mut edge_buf = Aligned::uninit_array();
+      let mut edge_buf = Aligned::zeroed();
       // UV_CFL_PRED is never directional, so `needs_topright`/
       // `needs_bottomleft` are always false here regardless of `partition`
       // (see `get_intra_edges`) -- has_top_right/has_bottom_left are

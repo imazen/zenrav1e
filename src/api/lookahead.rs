@@ -14,7 +14,6 @@ use crate::predict::{IntraParam, PredictionMode};
 use crate::tiling::{Area, PlaneRegion, TileRect};
 use crate::transform::TxSize;
 use crate::util::Aligned;
-use rayon::iter::*;
 use std::sync::Arc;
 use v_frame::frame::Frame;
 use v_frame::pixel::CastFromPrimitive;
@@ -59,7 +58,7 @@ pub(crate) fn estimate_intra_costs<T: Pixel>(
       // has_top_right/has_bottom_left are provably unreached regardless of
       // `partition`; see `get_intra_edges`). `PARTITION_NONE` is exact, not
       // an approximation (zenrav1e#27).
-      let mut edge_buf = Aligned::uninit_array();
+      let mut edge_buf = Aligned::zeroed();
       let edge_buf = get_intra_edges(
         &mut edge_buf,
         &plane.as_region(),
@@ -280,13 +279,8 @@ pub(crate) fn compute_motion_vectors<T: Pixel>(
   fi: &mut FrameInvariants<T>, fs: &mut FrameState<T>, inter_cfg: &InterConfig,
 ) {
   let mut blocks = FrameBlocks::new(fi.w_in_b, fi.h_in_b);
-  fi.sequence
-    .tiling
-    .tile_iter_mut(fs, &mut blocks)
-    .collect::<Vec<_>>()
-    .into_par_iter()
-    .for_each(|mut ctx| {
-      let ts = &mut ctx.ts;
-      estimate_tile_motion(fi, ts, inter_cfg);
-    });
+  fi.sequence.tiling.for_each_tile_mut(fs, &mut blocks, |mut ctx| {
+    let ts = &mut ctx.ts;
+    estimate_tile_motion(fi, ts, inter_cfg);
+  });
 }

@@ -29,8 +29,27 @@
 //! [`Context`]: struct.Context.html
 //! [`Context::receive_packet`]: struct.Context.html#method.receive_packet
 
+#![cfg_attr(
+  not(any(
+    feature = "asm",
+    feature = "capi",
+    feature = "decode_test",
+    feature = "decode_test_dav1d",
+    feature = "binaries"
+  )),
+  forbid(unsafe_code)
+)]
+#![cfg_attr(
+  any(
+    feature = "asm",
+    feature = "capi",
+    feature = "decode_test",
+    feature = "decode_test_dav1d",
+    feature = "binaries"
+  ),
+  allow(unused_unsafe)
+)]
 #![allow(missing_abi)]
-#![allow(unused_unsafe)]
 
 #[cfg(test)]
 #[macro_use]

@@ -11,6 +11,7 @@
 #![allow(non_camel_case_types)]
 #![allow(dead_code)]
 
+#[cfg(feature = "asm")]
 use std::mem::MaybeUninit;
 
 cfg_if::cfg_if! {
@@ -697,22 +698,30 @@ const fn get_scaled_luma_q0(alpha_q3: i16, ac_pred_q3: i16) -> i32 {
 ///
 /// Initialized luma AC coefficients
 ///
-/// # Panics
-///
-/// - If the block size is invalid for subsampling
-///
-pub fn luma_ac<'ac, T: Pixel>(
-  ac: &'ac mut [MaybeUninit<i16>], ts: &mut TileStateMut<'_, T>,
-  tile_bo: TileBlockOffset, bsize: BlockSize, tx_size: TxSize,
-  fi: &FrameInvariants<T>,
-) -> &'ac mut [i16] {
+#[cfg(feature = "asm")]
+pub type AcSlot = MaybeUninit<i16>;
+#[cfg(not(feature = "asm"))]
+pub type AcSlot = i16;
+
+pub fn new_ac_buf() -> Aligned<[AcSlot; 32 * 32]> {
+  #[cfg(feature = "asm")]
+  {
+    Aligned::uninit_array()
+  }
+  #[cfg(not(feature = "asm"))]
+  {
+    Aligned::new([0i16; 32 * 32])
+  }
+}
+
+fn luma_ac_params<'a, T: Pixel>(
+  ts: &'a TileStateMut<'_, T>, tile_bo: TileBlockOffset, bsize: BlockSize,
+  tx_size: TxSize, fi: &FrameInvariants<T>,
+) -> (PlaneRegion<'a, T>, BlockSize, usize, usize) {
   use crate::context::MI_SIZE_LOG2;
 
   let PlaneConfig { xdec, ydec, .. } = ts.input.planes[1].cfg;
   let plane_bsize = bsize.subsampled_size(xdec, ydec).unwrap();
-
-  // ensure ac has the right length, so there aren't any uninitialized elements at the end
-  let ac = &mut ac[..plane_bsize.area()];
 
   let bo = if bsize.is_sub8x8(xdec, ydec) {
     let offset = bsize.sub8x8_offset(xdec, ydec);
@@ -721,7 +730,7 @@ pub fn luma_ac<'ac, T: Pixel>(
     tile_bo
   };
   let rec = &ts.rec.planes[0];
-  let luma = &rec.subregion(Area::BlockStartingAt { bo: bo.0 });
+  let luma = rec.subregion(Area::BlockStartingAt { bo: bo.0 });
   let frame_bo = ts.to_frame_block_offset(bo);
 
   let frame_clipped_bw: usize =
@@ -745,16 +754,40 @@ pub fn luma_ac<'ac, T: Pixel>(
 
   let w_pad = (bsize.width() - max_luma_w) >> (2 + xdec);
   let h_pad = (bsize.height() - max_luma_h) >> (2 + ydec);
+  (luma, plane_bsize, w_pad, h_pad)
+}
+
+/// # Panics
+///
+/// - If the block size is invalid for subsampling
+///
+pub fn luma_ac<'ac, T: Pixel>(
+  ac: &'ac mut [AcSlot], ts: &mut TileStateMut<'_, T>,
+  tile_bo: TileBlockOffset, bsize: BlockSize, tx_size: TxSize,
+  fi: &FrameInvariants<T>,
+) -> &'ac mut [i16] {
+  let PlaneConfig { xdec, ydec, .. } = ts.input.planes[1].cfg;
+  let (luma, plane_bsize, w_pad, h_pad) =
+    luma_ac_params(ts, tile_bo, bsize, tx_size, fi);
+  // ensure ac has the right length, so there aren't any uninitialized elements at the end
+  let ac = &mut ac[..plane_bsize.area()];
   let cpu = fi.cpu_feature_level;
 
   (match (xdec, ydec) {
     (0, 0) => pred_cfl_ac::<T, 0, 0>,
     (1, 0) => pred_cfl_ac::<T, 1, 0>,
     (_, _) => pred_cfl_ac::<T, 1, 1>,
-  })(ac, luma, plane_bsize, w_pad, h_pad, cpu);
+  })(ac, &luma, plane_bsize, w_pad, h_pad, cpu);
 
-  // SAFETY: it relies on individual pred_cfl_ac implementations to initialize the ac
-  unsafe { slice_assume_init_mut(ac) }
+  #[cfg(feature = "asm")]
+  {
+    // SAFETY: it relies on individual pred_cfl_ac implementations to initialize the ac
+    unsafe { slice_assume_init_mut(ac) }
+  }
+  #[cfg(not(feature = "asm"))]
+  {
+    ac
+  }
 }
 
 pub(crate) mod rust {
@@ -1176,17 +1209,20 @@ pub(crate) mod rust {
     }
   }
 
-  pub(crate) fn pred_cfl_ac<T: Pixel, const XDEC: usize, const YDEC: usize>(
-    ac: &mut [MaybeUninit<i16>], luma: &PlaneRegion<'_, T>,
-    plane_bsize: BlockSize, w_pad: usize, h_pad: usize, _cpu: CpuFeatureLevel,
-  ) {
+  fn pred_cfl_ac_fill<
+    T: Pixel,
+    O: OutputSlot<i16>,
+    const XDEC: usize,
+    const YDEC: usize,
+  >(
+    ac: &mut [O], luma: &PlaneRegion<'_, T>, plane_bsize: BlockSize,
+    w_pad: usize, h_pad: usize,
+  ) -> i16 {
     let max_luma_w = (plane_bsize.width() - w_pad * 4) << XDEC;
     let max_luma_h = (plane_bsize.height() - h_pad * 4) << YDEC;
     let max_luma_x: usize = max_luma_w.max(8) - (1 << XDEC);
     let max_luma_y: usize = max_luma_h.max(8) - (1 << YDEC);
     let mut sum: i32 = 0;
-
-    let ac = &mut ac[..plane_bsize.area()];
 
     for (sub_y, ac_rows) in
       ac.chunks_exact_mut(plane_bsize.width()).enumerate()
@@ -1207,14 +1243,32 @@ pub(crate) mod rust {
             + i16::cast_from(luma[y + 1][x + 1]);
         }
         sample <<= 3 - XDEC - YDEC;
-        ac_item.write(sample);
+        ac_item.write_val(sample);
         sum += sample as i32;
       }
     }
-    // SAFETY: the loop above has initialized all items
-    let ac = unsafe { slice_assume_init_mut(ac) };
     let shift = plane_bsize.width_log2() + plane_bsize.height_log2();
-    let average = ((sum + (1 << (shift - 1))) >> shift) as i16;
+    ((sum + (1 << (shift - 1))) >> shift) as i16
+  }
+
+  pub(crate) fn pred_cfl_ac<T: Pixel, const XDEC: usize, const YDEC: usize>(
+    ac: &mut [AcSlot], luma: &PlaneRegion<'_, T>, plane_bsize: BlockSize,
+    w_pad: usize, h_pad: usize, _cpu: CpuFeatureLevel,
+  ) {
+    let ac = &mut ac[..plane_bsize.area()];
+    let average = pred_cfl_ac_fill::<T, AcSlot, XDEC, YDEC>(
+      ac,
+      luma,
+      plane_bsize,
+      w_pad,
+      h_pad,
+    );
+
+    #[cfg(feature = "asm")]
+    let ac = {
+      // SAFETY: the loop above has initialized all items
+      unsafe { slice_assume_init_mut(ac) }
+    };
 
     for val in ac {
       *val -= average;
@@ -1369,9 +1423,8 @@ pub(crate) mod rust {
 
     // Copy the edge buffer to avoid predicting from
     // just-filtered samples.
-    let mut edge_filtered = [MaybeUninit::<T>::uninit(); MAX_TX_SIZE * 4 + 1];
-    let edge_filtered =
-      init_slice_repeat_mut(&mut edge_filtered[..edge.len()], T::zero());
+    let mut edge_filtered = [T::zero(); MAX_TX_SIZE * 4 + 1];
+    let edge_filtered = &mut edge_filtered[..edge.len()];
     edge_filtered.copy_from_slice(&edge[..edge.len()]);
 
     for i in 1..size {
@@ -1396,8 +1449,8 @@ pub(crate) mod rust {
     // negative indices are unsafe in Rust, the caller is
     // expected to globally offset it by 1, which makes the
     // input range 0..=size.
-    let mut dup = [MaybeUninit::<T>::uninit(); MAX_TX_SIZE];
-    let dup = init_slice_repeat_mut(&mut dup[..size + 3], T::zero());
+    let mut dup = [T::zero(); MAX_TX_SIZE];
+    let dup = &mut dup[..size + 3];
     dup[0] = edge[0];
     dup[1..=size + 1].copy_from_slice(&edge[0..=size]);
     dup[size + 2] = edge[size];
@@ -1476,16 +1529,10 @@ pub(crate) mod rust {
 
     // Initialize above and left edge buffers of the largest possible needed size if upsampled
     // The first value is the top left pixel, also mutable and indexed at -1 in the spec
-    let mut above_filtered = [MaybeUninit::<T>::uninit(); MAX_TX_SIZE * 4 + 1];
-    let above_filtered = init_slice_repeat_mut(
-      &mut above_filtered[..=(width + height) * 2],
-      T::zero(),
-    );
-    let mut left_filtered = [MaybeUninit::<T>::uninit(); MAX_TX_SIZE * 4 + 1];
-    let left_filtered = init_slice_repeat_mut(
-      &mut left_filtered[..=(width + height) * 2],
-      T::zero(),
-    );
+    let mut above_filtered = [T::zero(); MAX_TX_SIZE * 4 + 1];
+    let above_filtered = &mut above_filtered[..=(width + height) * 2];
+    let mut left_filtered = [T::zero(); MAX_TX_SIZE * 4 + 1];
+    let left_filtered = &mut left_filtered[..=(width + height) * 2];
 
     if enable_edge_filter {
       let above_len = above.len().min(above_filtered.len() - 1);

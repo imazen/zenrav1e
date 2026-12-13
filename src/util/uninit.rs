@@ -9,16 +9,44 @@
 
 use std::mem::MaybeUninit;
 
-pub fn init_slice_repeat_mut<T: Copy>(
-  slice: &'_ mut [MaybeUninit<T>], value: T,
-) -> &'_ mut [T] {
-  // Fill all of slice
-  for a in slice.iter_mut() {
-    *a = MaybeUninit::new(value);
+/// A write-only slot that accepts an initialized value (`T` or `MaybeUninit<T>`).
+pub trait OutputSlot<T>: Sized {
+  fn write_val(&mut self, val: T);
+
+  /// # Safety
+  ///
+  /// The caller must initialize every element written through the returned slice
+  /// and never read uninitialized values from it; if `Self` is `T`, writing
+  /// uninitialized values into any element is undefined behavior.
+  #[cfg(feature = "asm")]
+  unsafe fn as_uninit_slice_mut(slice: &mut [Self]) -> &mut [MaybeUninit<T>];
+}
+
+impl<T: v_frame::pixel::Coefficient> OutputSlot<T> for T {
+  #[inline(always)]
+  fn write_val(&mut self, val: T) {
+    *self = val;
   }
 
-  // SAFETY: Defined behavior, since all elements of slice are initialized
-  unsafe { slice_assume_init_mut(slice) }
+  #[cfg(feature = "asm")]
+  #[inline(always)]
+  unsafe fn as_uninit_slice_mut(slice: &mut [Self]) -> &mut [MaybeUninit<T>] {
+    // SAFETY: `MaybeUninit<T>` is `#[repr(transparent)]` over `T`.
+    unsafe { &mut *(slice as *mut [T] as *mut [MaybeUninit<T>]) }
+  }
+}
+
+impl<T> OutputSlot<T> for MaybeUninit<T> {
+  #[inline(always)]
+  fn write_val(&mut self, val: T) {
+    self.write(val);
+  }
+
+  #[cfg(feature = "asm")]
+  #[inline(always)]
+  unsafe fn as_uninit_slice_mut(slice: &mut [Self]) -> &mut [MaybeUninit<T>] {
+    slice
+  }
 }
 
 /// Assume all the elements are initialized.
@@ -27,6 +55,7 @@ pub fn init_slice_repeat_mut<T: Copy>(
 ///
 /// Every element of `slice` must be initialized. Reading uninitialized memory
 /// through the returned `&mut [T]` is undefined behavior.
+#[cfg(feature = "asm")]
 #[inline(always)]
 pub unsafe fn slice_assume_init_mut<T: Copy>(
   slice: &'_ mut [MaybeUninit<T>],

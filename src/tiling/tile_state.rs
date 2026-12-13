@@ -232,6 +232,68 @@ impl<'a, T: Pixel> TileStateMut<'a, T> {
     }
   }
 
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn from_parts(
+    input: &'a Frame<T>, input_hres: &'a Plane<T>, input_qres: &'a Plane<T>,
+    deblock: &'a DeblockState, segmentation: &'a SegmentationState,
+    sbo: PlaneSuperBlockOffset, sb_size_log2: usize, width: usize,
+    height: usize, rec: TileMut<'a, T>,
+    restoration: TileRestorationStateMut<'a>,
+    me_stats: Vec<TileMEStatsMut<'a>>,
+  ) -> Self {
+    debug_assert!(
+      width.is_multiple_of(MI_SIZE),
+      "Tile width must be a multiple of MI_SIZE"
+    );
+    debug_assert!(
+      height.is_multiple_of(MI_SIZE),
+      "Tile width must be a multiple of MI_SIZE"
+    );
+
+    let sb_rounded_width = width.align_power_of_two(sb_size_log2);
+    let sb_rounded_height = height.align_power_of_two(sb_size_log2);
+    let luma_rect = TileRect {
+      x: sbo.0.x << sb_size_log2,
+      y: sbo.0.y << sb_size_log2,
+      width: sb_rounded_width,
+      height: sb_rounded_height,
+    };
+    let sb_width = width.align_power_of_two_and_shift(sb_size_log2);
+    let sb_height = height.align_power_of_two_and_shift(sb_size_log2);
+
+    Self {
+      sbo,
+      sb_size_log2,
+      sb_width,
+      sb_height,
+      mi_width: width >> MI_SIZE_LOG2,
+      mi_height: height >> MI_SIZE_LOG2,
+      width,
+      height,
+      input,
+      input_tile: Tile::new(input, luma_rect),
+      input_hres,
+      input_qres,
+      deblock,
+      rec,
+      qc: Default::default(),
+      segmentation,
+      restoration,
+      me_stats,
+      coded_block_info: MiTileState::new(
+        width >> MI_SIZE_LOG2,
+        height >> MI_SIZE_LOG2,
+      ),
+      integral_buffer: IntegralImageBuffer::zeroed(SOLVE_IMAGE_SIZE),
+      inter_compound_buffers: InterCompoundBuffers::default(),
+      last_qidx: 0,
+      sb_qindex: 0,
+      qm_ratio_w: 0,
+      qm_ratio_u: 0,
+      intrabc_hash: None,
+    }
+  }
+
   #[inline(always)]
   pub fn tile_rect(&self) -> TileRect {
     TileRect {

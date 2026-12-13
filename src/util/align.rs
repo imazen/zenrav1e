@@ -7,6 +7,7 @@
 // Media Patent License 1.0 was not distributed with this source code in the
 // PATENTS file, you can obtain it at www.aomedia.org/license/patent.
 
+#[cfg(feature = "asm")]
 use std::mem::MaybeUninit;
 
 #[repr(align(64))]
@@ -16,9 +17,6 @@ pub struct Align64;
 // # Examples
 // ```
 // let mut x: Aligned<[i16; 64 * 64]> = Aligned::new([0; 64 * 64]);
-// assert!(x.data.as_ptr() as usize % 16 == 0);
-//
-// let mut x: Aligned<[i16; 64 * 64]> = Aligned::uninitialized();
 // assert!(x.data.as_ptr() as usize % 16 == 0);
 // ```
 pub struct Aligned<T> {
@@ -37,14 +35,18 @@ impl<const N: usize, T> Aligned<[T; N]> {
   }
 }
 
+#[cfg(feature = "asm")]
 impl<const N: usize, T> Aligned<[MaybeUninit<T>; N]> {
   #[inline(always)]
   pub const fn uninit_array() -> Self {
-    Aligned {
-      _alignment: [],
-      // SAFETY: Uninitialized [MaybeUninit<T>; N] is valid.
-      data: unsafe { MaybeUninit::uninit().assume_init() },
-    }
+    Aligned { _alignment: [], data: [const { MaybeUninit::uninit() }; N] }
+  }
+}
+
+impl<const N: usize, T: num_traits::Zero + Copy> Aligned<[T; N]> {
+  #[inline(always)]
+  pub fn zeroed() -> Self {
+    Self::new([T::zero(); N])
   }
 }
 
@@ -52,6 +54,7 @@ impl<T> Aligned<T> {
   pub const fn new(data: T) -> Self {
     Aligned { _alignment: [], data }
   }
+  #[cfg(feature = "asm")]
   #[allow(clippy::uninit_assumed_init)]
   /// # Safety
   ///

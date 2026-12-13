@@ -522,14 +522,13 @@ pub fn qm_adjust_quant(quant: i32, qm_weight: u8) -> i32 {
 pub mod rust {
   use super::*;
   use crate::cpu_features::CpuFeatureLevel;
-  use std::mem::MaybeUninit;
+  use crate::util::OutputSlot;
 
   // Used by future SIMD dequantize path
   #[allow(dead_code)]
-  pub fn dequantize<T: Coefficient>(
-    qindex: u8, coeffs: &[T], _eob: u16, rcoeffs: &mut [MaybeUninit<T>],
-    tx_size: TxSize, bit_depth: usize, dc_delta_q: i8, ac_delta_q: i8,
-    _cpu: CpuFeatureLevel,
+  pub fn dequantize<T: Coefficient, O: OutputSlot<T>>(
+    qindex: u8, coeffs: &[T], _eob: u16, rcoeffs: &mut [O], tx_size: TxSize,
+    bit_depth: usize, dc_delta_q: i8, ac_delta_q: i8, _cpu: CpuFeatureLevel,
   ) {
     dequantize_with_qm(
       qindex, coeffs, _eob, rcoeffs, tx_size, bit_depth, dc_delta_q,
@@ -537,10 +536,10 @@ pub mod rust {
     )
   }
 
-  pub fn dequantize_with_qm<T: Coefficient>(
-    qindex: u8, coeffs: &[T], _eob: u16, rcoeffs: &mut [MaybeUninit<T>],
-    tx_size: TxSize, bit_depth: usize, dc_delta_q: i8, ac_delta_q: i8,
-    _cpu: CpuFeatureLevel, qm: Option<&[u8]>,
+  pub fn dequantize_with_qm<T: Coefficient, O: OutputSlot<T>>(
+    qindex: u8, coeffs: &[T], _eob: u16, rcoeffs: &mut [O], tx_size: TxSize,
+    bit_depth: usize, dc_delta_q: i8, ac_delta_q: i8, _cpu: CpuFeatureLevel,
+    qm: Option<&[u8]>,
   ) {
     let log_tx_scale = get_log_tx_scale(tx_size) as i32;
     let offset = (1 << log_tx_scale) - 1;
@@ -560,7 +559,7 @@ pub mod rust {
         }
         _ => base_quant,
       };
-      r.write(T::cast_from(
+      r.write_val(T::cast_from(
         (c * quant + ((c >> 31) & offset)) >> log_tx_scale,
       ));
     }

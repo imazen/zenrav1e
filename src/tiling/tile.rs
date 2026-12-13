@@ -172,16 +172,13 @@ macro_rules! tile_common {
       }
 
       // Return an equivalent Tile with origin homed to 0,0.  Data
-      // pointer is not moved (0,0 points to the same pixel previously
+      // slice is not moved (0,0 points to the same pixel previously
       // pointed to by old x,y).
       #[inline(always)]
-      pub fn home(&self) -> Self {
+      pub fn home(self) -> Self {
+        let [p0, p1, p2] = self.planes;
         Self {
-          planes: [
-            self.planes[0].home(),
-            self.planes[1].home(),
-            self.planes[2].home(),
-          ],
+          planes: [p0.home(), p1.home(), p2.home()],
         }
       }
 

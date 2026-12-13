@@ -56,6 +56,16 @@ impl FrameMEStats {
     self.stats.chunks_exact(self.cols)
   }
 
+  #[inline(always)]
+  pub(crate) fn stats_slice(&self) -> &[MEStats] {
+    &self.stats
+  }
+
+  #[inline(always)]
+  pub(crate) fn stats_slice_mut(&mut self) -> &mut [MEStats] {
+    &mut self.stats
+  }
+
   pub fn new(cols: usize, rows: usize) -> Self {
     Self {
       // dynamic allocation: once per frame
@@ -1320,8 +1330,7 @@ fn subpel_diamond_search<T: Pixel>(
   // Metadata for subpel scratch pad.
   let cfg = PlaneConfig::new(mc_w, mc_h, 0, 0, 0, 0, std::mem::size_of::<T>());
   // Stack allocation for subpel scratch pad.
-  // SAFETY: We write to the array below before reading from it.
-  let mut buf: Aligned<[T; 128 * 128]> = unsafe { Aligned::uninitialized() };
+  let mut buf: Aligned<[T; 128 * 128]> = Aligned::new([T::zero(); 128 * 128]);
   let mut tmp_region = PlaneRegionMut::from_slice(
     &mut buf.data,
     &cfg,

@@ -196,49 +196,49 @@ impl ContextWriter<'_> {
 
     // Sign
     {
-      let mvcomp = &self.fc.nmv_context.comps[axis];
-      let cdf = &mvcomp.sign_cdf;
+      let mvcomp = self.fc.nmv_comp(axis);
+      let cdf = mvcomp.sign_cdf();
       symbol_with_update!(self, w, sign, cdf);
     }
 
     // Class
     {
-      let mvcomp = &self.fc.nmv_context.comps[axis];
-      let cdf = &mvcomp.classes_cdf;
+      let mvcomp = self.fc.nmv_comp(axis);
+      let cdf = mvcomp.classes_cdf();
       symbol_with_update!(self, w, mv_class as u32, cdf);
     }
 
     // Integer bits
     if mv_class == MV_CLASS_0 {
-      let mvcomp = &self.fc.nmv_context.comps[axis];
-      let cdf = &mvcomp.class0_cdf;
+      let mvcomp = self.fc.nmv_comp(axis);
+      let cdf = mvcomp.class0_cdf();
       symbol_with_update!(self, w, d, cdf);
     } else {
       let n = mv_class + CLASS0_BITS - 1; // number of bits
       for i in 0..n {
-        let mvcomp = &self.fc.nmv_context.comps[axis];
-        let cdf = &mvcomp.bits_cdf[i];
+        let mvcomp = self.fc.nmv_comp(axis);
+        let cdf = &mvcomp.bits_cdf()[i];
         symbol_with_update!(self, w, (d >> i) & 1, cdf);
       }
     }
     // Fractional bits
     if precision > MvSubpelPrecision::MV_SUBPEL_NONE {
-      let mvcomp = &self.fc.nmv_context.comps[axis];
+      let mvcomp = self.fc.nmv_comp(axis);
       let cdf = if mv_class == MV_CLASS_0 {
-        &mvcomp.class0_fp_cdf[d as usize]
+        &mvcomp.class0_fp_cdf()[d as usize]
       } else {
-        &mvcomp.fp_cdf
+        mvcomp.fp_cdf()
       };
       symbol_with_update!(self, w, fr, cdf);
     }
 
     // High precision bit
     if precision > MvSubpelPrecision::MV_SUBPEL_LOW_PRECISION {
-      let mvcomp = &self.fc.nmv_context.comps[axis];
+      let mvcomp = self.fc.nmv_comp(axis);
       let cdf = if mv_class == MV_CLASS_0 {
-        &mvcomp.class0_hp_cdf
+        mvcomp.class0_hp_cdf()
       } else {
-        &mvcomp.hp_cdf
+        mvcomp.hp_cdf()
       };
       symbol_with_update!(self, w, hp, cdf);
     }

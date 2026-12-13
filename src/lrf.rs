@@ -187,15 +187,12 @@ pub(crate) mod rust {
     assert!(bf.len() > stripe_w + 1);
 
     for x in start_x..stripe_w + 2 {
-      // SAFETY: We perform the bounds checks above, once for the whole loop
-      unsafe {
-        let sum = get_integral_square(iimg, iimg_stride, x, y, d);
-        let ssq = get_integral_square(iimg_sq, iimg_stride, x, y, d);
-        let (reta, retb) =
-          sgrproj_sum_finish::<BD>(ssq, sum, n as u32, one_over_n, s);
-        *af.get_unchecked_mut(x) = reta;
-        *bf.get_unchecked_mut(x) = retb;
-      }
+      let sum = get_integral_square(iimg, iimg_stride, x, y, d);
+      let ssq = get_integral_square(iimg_sq, iimg_stride, x, y, d);
+      let (reta, retb) =
+        sgrproj_sum_finish::<BD>(ssq, sum, n as u32, one_over_n, s);
+      af[x] = reta;
+      bf[x] = retb;
     }
   }
 
@@ -362,22 +359,21 @@ fn sgrproj_sum_finish<const BD: usize>(
 }
 
 // Using an integral image, compute the sum of a square region
-// SAFETY: The size of `iimg` must be at least `(y + size) * stride + x + size`
 #[inline(always)]
-unsafe fn get_integral_square(
+fn get_integral_square(
   iimg: &[u32], stride: usize, x: usize, y: usize, size: usize,
 ) -> u32 {
-  unsafe {
-    // Cancel out overflow in iimg by using wrapping arithmetic
-    let top_left = *iimg.get_unchecked(y * stride + x);
-    let top_right = *iimg.get_unchecked(y * stride + x + size);
-    let bottom_left = *iimg.get_unchecked((y + size) * stride + x);
-    let bottom_right = *iimg.get_unchecked((y + size) * stride + x + size);
-    top_left
-      .wrapping_add(bottom_right)
-      .wrapping_sub(bottom_left)
-      .wrapping_sub(top_right)
-  }
+  // Cancel out overflow in iimg by using wrapping arithmetic
+  let top = &iimg[y * stride + x..];
+  let bottom = &iimg[(y + size) * stride + x..];
+  let top_left = top[0];
+  let top_right = top[size];
+  let bottom_left = bottom[0];
+  let bottom_right = bottom[size];
+  top_left
+    .wrapping_add(bottom_right)
+    .wrapping_sub(bottom_left)
+    .wrapping_sub(top_right)
 }
 
 struct VertPaddedIter<'a, T: Pixel> {
@@ -1219,6 +1215,16 @@ impl FrameRestorationUnits {
       cols,
       rows,
     }
+  }
+
+  #[inline(always)]
+  pub(crate) fn units_slice(&self) -> &[RestorationUnit] {
+    &self.units
+  }
+
+  #[inline(always)]
+  pub(crate) fn units_slice_mut(&mut self) -> &mut [RestorationUnit] {
+    &mut self.units
   }
 }
 

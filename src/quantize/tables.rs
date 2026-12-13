@@ -7,10 +7,7 @@
 // Media Patent License 1.0 was not distributed with this source code in the
 // PATENTS file, you can obtain it at www.aomedia.org/license/patent.
 
-use std::{
-  mem::{MaybeUninit, transmute},
-  num::NonZeroU16,
-};
+use std::num::NonZeroU16;
 
 pub const MINQ: usize = 0;
 pub const MAXQ: usize = 255;
@@ -188,20 +185,15 @@ const ac_qlookup_12_Q3_raw: [u16; QINDEX_RANGE] = [
 /// # Panics
 ///
 /// - If any value is zero
-#[allow(clippy::let_unit_value)]
-#[allow(clippy::unused_unit)]
 const fn nonzero_checked(
   raw: [u16; QINDEX_RANGE],
 ) -> [NonZeroU16; QINDEX_RANGE] {
-  // SAFETY: We initialize everything before exiting this function
-  unsafe {
-    let mut nonzero = [MaybeUninit::uninit(); QINDEX_RANGE];
-    let mut i = 0;
-    while i < QINDEX_RANGE {
-      let _ = if raw[i] == 0 { [(); 0][i] } else { () };
-      nonzero[i] = MaybeUninit::new(NonZeroU16::new_unchecked(raw[i]));
-      i += 1;
-    }
-    transmute(nonzero)
+  let mut nonzero = [NonZeroU16::MIN; QINDEX_RANGE];
+  let mut i = 0;
+  while i < QINDEX_RANGE {
+    nonzero[i] =
+      NonZeroU16::new(raw[i]).expect("qindex table entry must be non-zero");
+    i += 1;
   }
+  nonzero
 }

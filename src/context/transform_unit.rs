@@ -11,7 +11,6 @@ use super::*;
 use crate::predict::PredictionMode::*;
 use crate::predict::{FilterIntraMode, PredictionMode};
 use crate::transform::TxType::*;
-use std::mem::MaybeUninit;
 
 /// AV1 spec: map filter_intra mode to intra direction for tx type CDF indexing.
 /// Must match dav1d's `dav1d_filter_mode_to_y_mode` table.
@@ -559,13 +558,13 @@ impl ContextWriter<'_> {
       if is_inter {
         let s = av1_tx_ind[tx_set as usize][tx_type as usize] as u32;
         if tx_set_index == 1 {
-          let cdf = &self.fc.inter_tx_1_cdf[square_tx_size as usize];
+          let cdf = &self.fc.inter_tx_1_cdf()[square_tx_size as usize];
           symbol_with_update!(self, w, s, cdf);
         } else if tx_set_index == 2 {
-          let cdf = &self.fc.inter_tx_2_cdf[square_tx_size as usize];
+          let cdf = &self.fc.inter_tx_2_cdf()[square_tx_size as usize];
           symbol_with_update!(self, w, s, cdf);
         } else {
-          let cdf = &self.fc.inter_tx_3_cdf[square_tx_size as usize];
+          let cdf = &self.fc.inter_tx_3_cdf()[square_tx_size as usize];
           symbol_with_update!(self, w, s, cdf);
         }
       } else {
@@ -579,11 +578,11 @@ impl ContextWriter<'_> {
 
         let s = av1_tx_ind[tx_set as usize][tx_type as usize] as u32;
         if tx_set_index == 1 {
-          let cdf = &self.fc.intra_tx_1_cdf[square_tx_size as usize]
+          let cdf = &self.fc.intra_tx_1_cdf()[square_tx_size as usize]
             [intra_dir as usize];
           symbol_with_update!(self, w, s, cdf);
         } else {
-          let cdf = &self.fc.intra_tx_2_cdf[square_tx_size as usize]
+          let cdf = &self.fc.intra_tx_2_cdf()[square_tx_size as usize]
             [intra_dir as usize];
           symbol_with_update!(self, w, s, cdf);
         }
@@ -683,10 +682,10 @@ impl ContextWriter<'_> {
     debug_assert!(!tx_size.is_rect() || bsize.is_rect_tx_allowed());
 
     if tx_size_cat > 0 {
-      let cdf = &self.fc.tx_size_cdf[tx_size_cat - 1][tx_size_ctx];
+      let cdf = &self.fc.tx_size_cdf()[tx_size_cat - 1][tx_size_ctx];
       symbol_with_update!(self, w, depth as u32, cdf);
     } else {
-      let cdf = &self.fc.tx_size_8x8_cdf[tx_size_ctx];
+      let cdf = &self.fc.tx_size_8x8_cdf()[tx_size_ctx];
       symbol_with_update!(self, w, depth as u32, cdf);
     }
   }
@@ -762,7 +761,7 @@ impl ContextWriter<'_> {
 
     if tx_size != TX_4X4 && depth < MAX_VARTX_DEPTH {
       let ctx = self.txfm_partition_context(bo, bsize, tx_size, tbx, tby);
-      let cdf = &self.fc.txfm_partition_cdf[ctx];
+      let cdf = &self.fc.txfm_partition_cdf()[ctx];
       symbol_with_update!(self, w, txfm_split as u32, cdf);
     } else {
       debug_assert!(!txfm_split);
@@ -935,7 +934,7 @@ impl ContextWriter<'_> {
   /// Value for `pos = scan[i]` is at `coeff[i]`, not at `coeff[pos]`.
   pub fn get_nz_map_contexts<'c>(
     &self, levels: &mut [u8], scan: &[u16], eob: u16, tx_size: TxSize,
-    tx_class: TxClass, coeff_contexts_no_scan: &'c mut [MaybeUninit<i8>],
+    tx_class: TxClass, coeff_contexts_no_scan: &'c mut [i8],
   ) -> &'c mut [i8] {
     let bhl = Self::get_txb_bhl(tx_size);
     let area = av1_get_coded_tx_size(tx_size).area();
@@ -945,7 +944,7 @@ impl ContextWriter<'_> {
     for (i, (coeff, pos)) in
       coeffs.iter_mut().zip(scan.iter().copied()).enumerate()
     {
-      coeff.write(Self::get_nz_map_ctx(
+      *coeff = Self::get_nz_map_ctx(
         levels,
         pos as usize,
         bhl,
@@ -954,10 +953,9 @@ impl ContextWriter<'_> {
         i == usize::from(eob) - 1,
         tx_size,
         tx_class,
-      ) as i8);
+      ) as i8;
     }
-    // SAFETY: every element has been initialized
-    unsafe { slice_assume_init_mut(coeffs) }
+    coeffs
   }
 
   pub fn get_br_ctx(

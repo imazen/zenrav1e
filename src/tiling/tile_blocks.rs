@@ -14,42 +14,40 @@ use crate::predict::PredictionMode;
 use crate::transform::*;
 
 use std::cmp;
-use std::marker::PhantomData;
+use std::fmt;
 use std::ops::{Index, IndexMut};
-use std::slice;
 
 /// Tiled view of `FrameBlocks`
-#[derive(Debug)]
 pub struct TileBlocks<'a> {
-  data: *const Block,
+  data: &'a [Block],
   x: usize,
   y: usize,
   cols: usize,
   rows: usize,
+  stride: usize,
   frame_cols: usize,
   frame_rows: usize,
-  phantom: PhantomData<&'a Block>,
 }
 
 /// Mutable tiled view of `FrameBlocks`
-#[derive(Debug)]
 pub struct TileBlocksMut<'a> {
-  data: *mut Block,
+  data: &'a mut [Block],
   // private to guarantee borrowing rules
   x: usize,
   y: usize,
   cols: usize,
   rows: usize,
+  stride: usize,
   frame_cols: usize,
   frame_rows: usize,
-  phantom: PhantomData<&'a mut Block>,
 }
 
 // common impl for TileBlocks and TileBlocksMut
 macro_rules! tile_blocks_common {
   // $name: TileBlocks or TileBlocksMut
+  // $slice_fn: blocks_slice or blocks_slice_mut
   // $opt_mut: nothing or mut
-  ($name:ident $(,$opt_mut:tt)?) => {
+  ($name:ident, $slice_fn:ident $(,$opt_mut:tt)?) => {
     impl<'a> $name<'a> {
 
       #[inline(always)]
@@ -60,15 +58,54 @@ macro_rules! tile_blocks_common {
         cols: usize,
         rows: usize,
       ) -> Self {
+        let frame_cols = frame_blocks.cols;
+        let frame_rows = frame_blocks.rows;
+        let data = if cols == 0 || rows == 0 {
+          & $($opt_mut)? []
+        } else {
+          let start = y * frame_cols + x;
+          let span = (rows - 1) * frame_cols + cols;
+          & $($opt_mut)? frame_blocks.$slice_fn()[start..start + span]
+        };
         Self {
-          data: & $($opt_mut)? frame_blocks[y][x],
+          data,
           x,
           y,
           cols,
           rows,
-          frame_cols: frame_blocks.cols,
-          frame_rows: frame_blocks.rows,
-          phantom: PhantomData,
+          stride: frame_cols,
+          frame_cols,
+          frame_rows,
+        }
+      }
+
+      #[inline(always)]
+      #[allow(clippy::too_many_arguments)]
+      pub(crate) fn from_slice(
+        data: &'a $($opt_mut)? [Block],
+        x: usize,
+        y: usize,
+        cols: usize,
+        rows: usize,
+        stride: usize,
+        frame_cols: usize,
+        frame_rows: usize,
+      ) -> Self {
+        let data = if cols == 0 || rows == 0 {
+          & $($opt_mut)? []
+        } else {
+          let span = (rows - 1) * stride + cols;
+          & $($opt_mut)? data[..span]
+        };
+        Self {
+          data,
+          x,
+          y,
+          cols,
+          rows,
+          stride,
+          frame_cols,
+          frame_rows,
         }
       }
 
@@ -79,15 +116,24 @@ macro_rules! tile_blocks_common {
         cols: usize,
         rows: usize,
       ) -> TileBlocks<'_> {
+        let cols = cmp::min(cols, self.cols - x);
+        let rows = cmp::min(rows, self.rows - y);
+        let data = if cols == 0 || rows == 0 {
+          &[]
+        } else {
+          let start = y * self.stride + x;
+          let span = (rows - 1) * self.stride + cols;
+          &self.data[start..start + span]
+        };
         TileBlocks {
-          data: &self[y][x],
-          x: self.x+x,
-          y: self.y+y,
-          cols: cmp::min(cols, self.cols - x),
-          rows: cmp::min(rows, self.rows - y),
+          data,
+          x: self.x + x,
+          y: self.y + y,
+          cols,
+          rows,
+          stride: self.stride,
           frame_cols: self.frame_cols,
           frame_rows: self.frame_rows,
-          phantom: PhantomData,
         }
       }
 
@@ -142,19 +188,13 @@ macro_rules! tile_blocks_common {
       }
     }
 
-    unsafe impl Send for $name<'_> {}
-    unsafe impl Sync for $name<'_> {}
-
     impl Index<usize> for $name<'_> {
       type Output = [Block];
       #[inline(always)]
       fn index(&self, index: usize) -> &Self::Output {
         assert!(index < self.rows);
-        // SAFETY: The above assert ensures we do not access OOB data.
-        unsafe {
-          let ptr = self.data.add(index * self.frame_cols);
-          slice::from_raw_parts(ptr, self.cols)
-        }
+        let start = index * self.stride;
+        &self.data[start..start + self.cols]
       }
     }
 
@@ -166,13 +206,41 @@ macro_rules! tile_blocks_common {
         &self[bo.0.y][bo.0.x]
       }
     }
+
+    impl fmt::Debug for $name<'_> {
+      fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!($name))
+          .field("x", &self.x)
+          .field("y", &self.y)
+          .field("cols", &self.cols)
+          .field("rows", &self.rows)
+          .field("stride", &self.stride)
+          .field("frame_cols", &self.frame_cols)
+          .field("frame_rows", &self.frame_rows)
+          .finish()
+      }
+    }
   }
 }
 
-tile_blocks_common!(TileBlocks);
-tile_blocks_common!(TileBlocksMut, mut);
+tile_blocks_common!(TileBlocks, blocks_slice);
+tile_blocks_common!(TileBlocksMut, blocks_slice_mut, mut);
 
 impl TileBlocksMut<'_> {
+  #[inline(always)]
+  pub fn reborrow(&mut self) -> TileBlocksMut<'_> {
+    TileBlocksMut {
+      data: self.data,
+      x: self.x,
+      y: self.y,
+      cols: self.cols,
+      rows: self.rows,
+      stride: self.stride,
+      frame_cols: self.frame_cols,
+      frame_rows: self.frame_rows,
+    }
+  }
+
   #[inline(always)]
   pub const fn as_const(&self) -> TileBlocks<'_> {
     TileBlocks {
@@ -181,24 +249,33 @@ impl TileBlocksMut<'_> {
       y: self.y,
       cols: self.cols,
       rows: self.rows,
+      stride: self.stride,
       frame_cols: self.frame_cols,
       frame_rows: self.frame_rows,
-      phantom: PhantomData,
     }
   }
 
   pub fn subregion_mut(
     &mut self, x: usize, y: usize, cols: usize, rows: usize,
   ) -> TileBlocksMut<'_> {
+    let cols = cmp::min(cols, self.cols - x);
+    let rows = cmp::min(rows, self.rows - y);
+    let data = if cols == 0 || rows == 0 {
+      &mut []
+    } else {
+      let start = y * self.stride + x;
+      let span = (rows - 1) * self.stride + cols;
+      &mut self.data[start..start + span]
+    };
     TileBlocksMut {
-      data: &mut self[y][x],
+      data,
       x: self.x + x,
       y: self.y + y,
-      cols: cmp::min(cols, self.cols - x),
-      rows: cmp::min(rows, self.rows - y),
+      cols,
+      rows,
+      stride: self.stride,
       frame_cols: self.frame_cols,
       frame_rows: self.frame_rows,
-      phantom: PhantomData,
     }
   }
 
@@ -316,11 +393,8 @@ impl IndexMut<usize> for TileBlocksMut<'_> {
   #[inline(always)]
   fn index_mut(&mut self, index: usize) -> &mut Self::Output {
     assert!(index < self.rows);
-    // SAFETY: The above assert ensures we do not access OOB data.
-    unsafe {
-      let ptr = self.data.add(index * self.frame_cols);
-      slice::from_raw_parts_mut(ptr, self.cols)
-    }
+    let start = index * self.stride;
+    &mut self.data[start..start + self.cols]
   }
 }
 

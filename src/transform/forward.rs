@@ -24,7 +24,6 @@ cfg_if::cfg_if! {
 
 pub mod rust {
   use super::*;
-  use std::mem::MaybeUninit;
 
   use crate::transform::forward_shared::*;
   use crate::transform::{TxSize, av1_round_shift_array, valid_av1_transform};
@@ -64,16 +63,15 @@ pub mod rust {
     }
   }
 
-  /// # Panics
-  ///
-  /// - If called with an invalid combination of `tx_size` and `tx_type`
-  #[cold_for_target_arch("x86_64")]
-  pub fn forward_transform<T: Coefficient>(
-    input: &[i16], output: &mut [MaybeUninit<T>], stride: usize,
-    tx_size: TxSize, tx_type: TxType, bd: usize, _cpu: CpuFeatureLevel,
+  fn forward_transform_inner<
+    T: Coefficient,
+    O: OutputSlot<T>,
+    const BUF: usize,
+    const COL: usize,
+  >(
+    input: &[i16], output: &mut [O], stride: usize, tx_size: TxSize,
+    tx_type: TxType, bd: usize,
   ) {
-    assert!(valid_av1_transform(tx_size, tx_type));
-
     // Note when assigning txfm_size_col, we use the txfm_size from the
     // row configuration and vice versa. This is intentionally done to
     // accurately perform rectangular transforms. When the transform is
@@ -83,8 +81,10 @@ pub mod rust {
     let txfm_size_col = tx_size.width();
     let txfm_size_row = tx_size.height();
 
-    let mut buf = Aligned::<[MaybeUninit<i32>; 64 * 64]>::uninit_array();
+    let mut buf = Aligned::new([0i32; BUF]);
     let buf = &mut buf.data[..txfm_size_col * txfm_size_row];
+    let mut col_coeffs = Aligned::new([0i32; COL]);
+    let col_coeffs = &mut col_coeffs.data[..txfm_size_row];
 
     let cfg = Txfm2DFlipCfg::fwd(tx_type, tx_size, bd);
 
@@ -93,21 +93,16 @@ pub mod rust {
 
     // Columns
     for c in 0..txfm_size_col {
-      let mut col_coeffs = Aligned::<[MaybeUninit<i32>; 64]>::uninit_array();
-      let col_coeffs = &mut col_coeffs.data[..txfm_size_row];
       if cfg.ud_flip {
         // flip upside down
         for r in 0..txfm_size_row {
-          col_coeffs[r]
-            .write((input[(txfm_size_row - r - 1) * stride + c]).into());
+          col_coeffs[r] = (input[(txfm_size_row - r - 1) * stride + c]).into();
         }
       } else {
         for r in 0..txfm_size_row {
-          col_coeffs[r].write((input[r * stride + c]).into());
+          col_coeffs[r] = (input[r * stride + c]).into();
         }
       }
-      // SAFETY: The loops above have initialized all txfm_size_row elements
-      let col_coeffs = unsafe { slice_assume_init_mut(col_coeffs) };
 
       av1_round_shift_array(col_coeffs, txfm_size_row, -cfg.shift[0]);
       txfm_func_col(col_coeffs);
@@ -115,17 +110,14 @@ pub mod rust {
       if cfg.lr_flip {
         for r in 0..txfm_size_row {
           // flip from left to right
-          buf[r * txfm_size_col + (txfm_size_col - c - 1)]
-            .write(col_coeffs[r]);
+          buf[r * txfm_size_col + (txfm_size_col - c - 1)] = col_coeffs[r];
         }
       } else {
         for r in 0..txfm_size_row {
-          buf[r * txfm_size_col + c].write(col_coeffs[r]);
+          buf[r * txfm_size_col + c] = col_coeffs[r];
         }
       }
     }
-    // SAFETY: The loops above have initialized the entire buf
-    let buf = unsafe { slice_assume_init_mut(buf) };
 
     // Rows
     for (r, row_coeffs) in buf.chunks_exact_mut(txfm_size_col).enumerate() {
@@ -154,9 +146,39 @@ pub mod rust {
 
         for c in 0..txfm_size_col.min(32) {
           output[c * output_stride + (r & 31)]
-            .write(T::cast_from(row_coeffs[c + cg]));
+            .write_val(T::cast_from(row_coeffs[c + cg]));
         }
       }
+    }
+  }
+
+  /// # Panics
+  ///
+  /// - If called with an invalid combination of `tx_size` and `tx_type`
+  #[cold_for_target_arch("x86_64")]
+  pub fn forward_transform<T: Coefficient, O: OutputSlot<T>>(
+    input: &[i16], output: &mut [O], stride: usize, tx_size: TxSize,
+    tx_type: TxType, bd: usize, _cpu: CpuFeatureLevel,
+  ) {
+    assert!(valid_av1_transform(tx_size, tx_type));
+    let area = tx_size.width() * tx_size.height();
+    let row_len = tx_size.height();
+    if area <= 64 && row_len <= 16 {
+      forward_transform_inner::<T, O, 64, 16>(
+        input, output, stride, tx_size, tx_type, bd,
+      );
+    } else if area <= 256 && row_len <= 16 {
+      forward_transform_inner::<T, O, 256, 16>(
+        input, output, stride, tx_size, tx_type, bd,
+      );
+    } else if area <= 1024 && row_len <= 32 {
+      forward_transform_inner::<T, O, 1024, 32>(
+        input, output, stride, tx_size, tx_type, bd,
+      );
+    } else {
+      forward_transform_inner::<T, O, { 64 * 64 }, 64>(
+        input, output, stride, tx_size, tx_type, bd,
+      );
     }
   }
 }

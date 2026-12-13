@@ -12,15 +12,12 @@ use crate::encoder::FrameInvariants;
 use crate::lrf::*;
 use crate::util::Pixel;
 
-use std::marker::PhantomData;
 use std::ops::{Index, IndexMut};
-use std::ptr;
-use std::slice;
 
 /// Tiled view of `RestorationUnits`
 #[derive(Debug)]
 pub struct TileRestorationUnits<'a> {
-  data: *const RestorationUnit,
+  data: &'a [RestorationUnit],
   // private to guarantee borrowing rules
   x: usize,
   y: usize,
@@ -28,13 +25,12 @@ pub struct TileRestorationUnits<'a> {
   rows: usize,
   /// number of cols in the underlying `FrameRestorationUnits`
   stride: usize,
-  phantom: PhantomData<&'a RestorationUnit>,
 }
 
 /// Mutable tiled view of `RestorationUnits`
 #[derive(Debug)]
 pub struct TileRestorationUnitsMut<'a> {
-  data: *mut RestorationUnit,
+  data: &'a mut [RestorationUnit],
   // private to guarantee borrowing rules
   x: usize,
   y: usize,
@@ -42,15 +38,14 @@ pub struct TileRestorationUnitsMut<'a> {
   rows: usize,
   /// number of cols in the underlying `FrameRestorationUnits`
   stride: usize,
-  phantom: PhantomData<&'a mut RestorationUnit>,
 }
 
 // common impl for TileRestorationUnits and TileRestorationUnitsMut
 macro_rules! tile_restoration_units_common {
   // $name: TileRestorationUnits or TileRestorationUnitsMut
-  // $null: null or null_mut
+  // $slice_fn: units_slice or units_slice_mut
   // $opt_mut: nothing or mut
-  ($name:ident, $null:ident $(,$opt_mut:tt)?) => {
+  ($name:ident, $slice_fn:ident $(,$opt_mut:tt)?) => {
     impl<'a> $name<'a> {
 
       #[inline(always)]
@@ -61,19 +56,47 @@ macro_rules! tile_restoration_units_common {
         cols: usize,
         rows: usize,
       ) -> Self {
+        let stride = frame_units.cols;
+        let data = if x < frame_units.cols && y < frame_units.rows && cols > 0 && rows > 0 {
+          let start = y * stride + x;
+          let span = (rows - 1) * stride + cols;
+          & $($opt_mut)? frame_units.$slice_fn()[start..start + span]
+        } else {
+          // on edges, a tile may contain no restoration units
+          & $($opt_mut)? []
+        };
         Self {
-          data: if x < frame_units.cols && y < frame_units.rows {
-            & $($opt_mut)? frame_units[y][x]
-          } else {
-            // on edges, a tile may contain no restoration units
-            ptr::$null()
-          },
+          data,
           x,
           y,
           cols,
           rows,
-          stride: frame_units.cols,
-          phantom: PhantomData,
+          stride,
+        }
+      }
+
+      #[inline(always)]
+      pub(crate) fn from_slice(
+        data: &'a $($opt_mut)? [RestorationUnit],
+        x: usize,
+        y: usize,
+        cols: usize,
+        rows: usize,
+        stride: usize,
+      ) -> Self {
+        let data = if cols == 0 || rows == 0 {
+          & $($opt_mut)? []
+        } else {
+          let span = (rows - 1) * stride + cols;
+          & $($opt_mut)? data[..span]
+        };
+        Self {
+          data,
+          x,
+          y,
+          cols,
+          rows,
+          stride,
         }
       }
 
@@ -98,27 +121,21 @@ macro_rules! tile_restoration_units_common {
       }
     }
 
-    unsafe impl Send for $name<'_> {}
-    unsafe impl Sync for $name<'_> {}
-
     impl Index<usize> for $name<'_> {
       type Output = [RestorationUnit];
 
       #[inline(always)]
       fn index(&self, index: usize) -> &Self::Output {
         assert!(index < self.rows);
-        // SAFETY: The above assert ensures we do not access OOB data.
-        unsafe {
-          let ptr = self.data.add(index * self.stride);
-          slice::from_raw_parts(ptr, self.cols)
-        }
+        let start = index * self.stride;
+        &self.data[start..start + self.cols]
       }
     }
   }
 }
 
-tile_restoration_units_common!(TileRestorationUnits, null);
-tile_restoration_units_common!(TileRestorationUnitsMut, null_mut, mut);
+tile_restoration_units_common!(TileRestorationUnits, units_slice);
+tile_restoration_units_common!(TileRestorationUnitsMut, units_slice_mut, mut);
 
 impl TileRestorationUnitsMut<'_> {
   #[inline(always)]
@@ -130,7 +147,6 @@ impl TileRestorationUnitsMut<'_> {
       cols: self.cols,
       rows: self.rows,
       stride: self.stride,
-      phantom: PhantomData,
     }
   }
 }
@@ -139,11 +155,8 @@ impl IndexMut<usize> for TileRestorationUnitsMut<'_> {
   #[inline(always)]
   fn index_mut(&mut self, index: usize) -> &mut Self::Output {
     assert!(index < self.rows);
-    // SAFETY: The above assert ensures we do not access OOB data.
-    unsafe {
-      let ptr = self.data.add(index * self.stride);
-      slice::from_raw_parts_mut(ptr, self.cols)
-    }
+    let start = index * self.stride;
+    &mut self.data[start..start + self.cols]
   }
 }
 
@@ -186,6 +199,19 @@ macro_rules! tile_restoration_plane_common {
           wiener_ref: [WIENER_TAPS_MID; 2],
           sgrproj_ref: SGRPROJ_XQD_MID,
           units: $tru_type::new(& $($opt_mut)? rp.units, units_x, units_y, units_cols, units_rows),
+        }
+      }
+
+      #[inline(always)]
+      pub(crate) fn from_plane_units(
+        rp_cfg: &'a RestorationPlaneConfig,
+        units: $tru_type<'a>,
+      ) -> Self {
+        Self {
+          rp_cfg,
+          wiener_ref: [WIENER_TAPS_MID; 2],
+          sgrproj_ref: SGRPROJ_XQD_MID,
+          units,
         }
       }
 
@@ -356,7 +382,7 @@ macro_rules! tile_restoration_state_common {
       }
 
       #[inline(always)]
-      fn get_units_region(
+      pub(crate) fn get_units_region(
         rs: &RestorationState,
         sbo: PlaneSuperBlockOffset,
         sb_width: usize,

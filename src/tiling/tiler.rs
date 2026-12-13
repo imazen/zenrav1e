@@ -11,12 +11,14 @@ use super::*;
 
 use crate::context::*;
 use crate::encoder::*;
-use crate::me::WriteGuardMEStats;
+use crate::frame::{Plane, PlaneConfig};
+use crate::lrf::{RestorationPlaneConfig, RestorationUnit};
+use crate::me::{FrameMEStats, MEStats};
+use crate::partition::REF_FRAMES;
 use crate::util::*;
 
-use std::iter::FusedIterator;
-use std::marker::PhantomData;
-use std::ops::DerefMut;
+use rayon::iter::*;
+use std::sync::{Arc, PoisonError};
 
 pub const MAX_TILE_WIDTH: usize = 4096;
 pub const MAX_TILE_AREA: usize = 4096 * 2304;
@@ -29,8 +31,8 @@ pub const MAX_TILE_RATE: f64 = 4096f64 * 2176f64 * 60f64 * 1.1;
 /// This stores everything necessary to split a frame into tiles, and write
 /// headers fields into the bitstream.
 ///
-/// The method `tile_iter_mut()` actually provides tiled views of `FrameState`
-/// and `FrameBlocks`.
+/// The methods `par_map_tiles_mut()` and `for_each_tile_mut()` provide tiled
+/// views of `FrameState` and `FrameBlocks`.
 #[derive(Debug, Clone, Copy)]
 pub struct TilingInfo {
   pub frame_width: usize,
@@ -172,17 +174,596 @@ impl TilingInfo {
     self.cols * self.rows
   }
 
-  /// Split frame-level structures into tiles
+  /// Split frame-level structures into disjoint tiles and process them in
+  /// parallel, collecting per-tile results.
   ///
-  /// Provide mutable tiled views of frame-level structures.
-  pub fn tile_iter_mut<'a, T: Pixel>(
-    &self, fs: &'a mut FrameState<T>, fb: &'a mut FrameBlocks,
-  ) -> TileContextIterMut<'a, T> {
-    let afs = fs as *mut _;
-    let afb = fb as *mut _;
-    let frame_me_stats = fs.frame_me_stats.write().expect("poisoned lock");
-    TileContextIterMut { ti: *self, fs: afs, fb: afb, next: 0, frame_me_stats }
+  /// Uses zero-copy `split_at_mut` row bands when `self.cols == 1`, and
+  /// per-tile scratch buffers with scatter-back when `self.cols > 1`.
+  pub fn par_map_tiles_mut<T, I, R, F>(
+    &self, fs: &mut FrameState<T>, fb: &mut FrameBlocks,
+    items: impl ExactSizeIterator<Item = I>, f: F,
+  ) -> Vec<R>
+  where
+    T: Pixel,
+    I: Send,
+    R: Send,
+    F: Fn(TileContextMut<'_, T>, I) -> R + Sync,
+  {
+    assert_eq!(items.len(), self.tile_count());
+    let rec = Arc::make_mut(&mut fs.rec);
+    let mut frame_me_stats =
+      fs.frame_me_stats.write().unwrap_or_else(PoisonError::into_inner);
+
+    if self.cols == 1 {
+      let input = &*fs.input;
+      let input_hres = &*fs.input_hres;
+      let input_qres = &*fs.input_qres;
+      let deblock = &fs.deblock;
+      let segmentation = &fs.segmentation;
+      let sb_size_log2 = self.sb_size_log2;
+
+      let [rec_p0, rec_p1, rec_p2] = &mut rec.planes;
+      let (cfg0, rem0) = plane_data_from_origin_mut(rec_p0);
+      let (cfg1, rem1) = plane_data_from_origin_mut(rec_p1);
+      let (cfg2, rem2) = plane_data_from_origin_mut(rec_p2);
+      let rec_cfgs = [cfg0, cfg1, cfg2];
+      let mut rec_rems: [&mut [T]; MAX_PLANES] = [rem0, rem1, rem2];
+
+      let fb_cols = fb.cols;
+      let fb_rows = fb.rows;
+      let mut fb_rem = fb.blocks_slice_mut();
+
+      let me_cols_frame: [usize; REF_FRAMES] =
+        std::array::from_fn(|rf| frame_me_stats[rf].cols);
+      let me_rows_frame: [usize; REF_FRAMES] =
+        std::array::from_fn(|rf| frame_me_stats[rf].rows);
+      let [m0, m1, m2, m3, m4, m5, m6, m7] = &mut *frame_me_stats;
+      let mut me_rems: [&mut [MEStats]; REF_FRAMES] = [
+        m0.stats_slice_mut(),
+        m1.stats_slice_mut(),
+        m2.stats_slice_mut(),
+        m3.stats_slice_mut(),
+        m4.stats_slice_mut(),
+        m5.stats_slice_mut(),
+        m6.stats_slice_mut(),
+        m7.stats_slice_mut(),
+      ];
+
+      let [rst_p0, rst_p1, rst_p2] = &mut fs.restoration.planes;
+      let rst_cfgs = [&rst_p0.cfg, &rst_p1.cfg, &rst_p2.cfg];
+      let rst_frame_dims = [
+        (rst_p0.units.cols, rst_p0.units.rows),
+        (rst_p1.units.cols, rst_p1.units.rows),
+        (rst_p2.units.cols, rst_p2.units.rows),
+      ];
+      let mut rst_rems: [&mut [RestorationUnit]; MAX_PLANES] = [
+        rst_p0.units.units_slice_mut(),
+        rst_p1.units.units_slice_mut(),
+        rst_p2.units.units_slice_mut(),
+      ];
+
+      let tile_width = self.tile_width_sb << sb_size_log2;
+      let tile_height = self.tile_height_sb << sb_size_log2;
+      let tile_height_mi =
+        self.tile_height_sb << (sb_size_log2 - MI_SIZE_LOG2);
+
+      let mut contexts: Vec<(TileContextMut<'_, T>, I)> =
+        Vec::with_capacity(self.rows);
+      for (tile_row, item) in items.enumerate() {
+        let sbo = PlaneSuperBlockOffset(SuperBlockOffset {
+          x: 0,
+          y: tile_row * self.tile_height_sb,
+        });
+        let y = sbo.0.y << sb_size_log2;
+        let width = tile_width.min(self.frame_width);
+        let height = tile_height.min(self.frame_height - y);
+        let sb_width = width.align_power_of_two_and_shift(sb_size_log2);
+        let sb_height = height.align_power_of_two_and_shift(sb_size_log2);
+        let sb_rounded_width = width.align_power_of_two(sb_size_log2);
+        let sb_rounded_height = height.align_power_of_two(sb_size_log2);
+        let luma_rect = TileRect {
+          x: 0,
+          y,
+          width: sb_rounded_width,
+          height: sb_rounded_height,
+        };
+        let is_last_row = tile_row + 1 == self.rows;
+
+        let mut split_rec = |p: usize| -> PlaneRegionMut<'_, T> {
+          let cfg = rec_cfgs[p];
+          if cfg.width == 0 || cfg.height == 0 {
+            return PlaneRegionMut::empty(cfg);
+          }
+          let plane_rect: Rect =
+            luma_rect.decimated(cfg.xdec, cfg.ydec).into();
+          let band = if is_last_row {
+            std::mem::take(&mut rec_rems[p])
+          } else {
+            let (head, tail) = std::mem::take(&mut rec_rems[p])
+              .split_at_mut(plane_rect.height * cfg.stride);
+            rec_rems[p] = tail;
+            head
+          };
+          PlaneRegionMut::from_tile_scratch(band, cfg, plane_rect)
+        };
+        let rec_tile =
+          TileMut { planes: [split_rec(0), split_rec(1), split_rec(2)] };
+
+        let mut split_rst = |p: usize| -> TileRestorationPlaneMut<'_> {
+          let (rs_cols, rs_rows) = rst_frame_dims[p];
+          let (ux, uy, ucols, urows) = get_units_region_dims(
+            rst_cfgs[p],
+            rs_cols,
+            rs_rows,
+            sbo,
+            sb_width,
+            sb_height,
+          );
+          let units = if ucols == 0 || urows == 0 {
+            TileRestorationUnitsMut::from_slice(&mut [], ux, uy, 0, 0, rs_cols)
+          } else {
+            let band = if is_last_row {
+              std::mem::take(&mut rst_rems[p])
+            } else {
+              let (head, tail) =
+                std::mem::take(&mut rst_rems[p]).split_at_mut(urows * rs_cols);
+              rst_rems[p] = tail;
+              head
+            };
+            TileRestorationUnitsMut::from_slice(
+              band, ux, uy, ucols, urows, rs_cols,
+            )
+          };
+          TileRestorationPlaneMut::from_plane_units(rst_cfgs[p], units)
+        };
+        let restoration = TileRestorationStateMut {
+          planes: [split_rst(0), split_rst(1), split_rst(2)],
+        };
+
+        let me_cols = width >> MI_SIZE_LOG2;
+        let me_rows = height >> MI_SIZE_LOG2;
+        let me_y = sbo.0.y << (sb_size_log2 - MI_SIZE_LOG2);
+        let me_stats = (0..REF_FRAMES)
+          .map(|rf| {
+            let stride = me_cols_frame[rf];
+            let rows_avail = me_rows_frame[rf].saturating_sub(me_y);
+            let rows = me_rows.min(rows_avail);
+            let band = if is_last_row {
+              std::mem::take(&mut me_rems[rf])
+            } else {
+              let (head, tail) =
+                std::mem::take(&mut me_rems[rf]).split_at_mut(rows * stride);
+              me_rems[rf] = tail;
+              head
+            };
+            TileMEStatsMut::from_slice(
+              band,
+              0,
+              me_y,
+              me_cols.min(stride),
+              rows,
+              stride,
+            )
+          })
+          .collect();
+
+        let ts = TileStateMut::from_parts(
+          input,
+          input_hres,
+          input_qres,
+          deblock,
+          segmentation,
+          sbo,
+          sb_size_log2,
+          width,
+          height,
+          rec_tile,
+          restoration,
+          me_stats,
+        );
+
+        let tb_y = tile_row * tile_height_mi;
+        let tb_rows = tile_height_mi.min(fb_rows - tb_y);
+        let tb_slice = if is_last_row {
+          std::mem::take(&mut fb_rem)
+        } else {
+          let (head, tail) =
+            std::mem::take(&mut fb_rem).split_at_mut(tb_rows * fb_cols);
+          fb_rem = tail;
+          head
+        };
+        let tb = TileBlocksMut::from_slice(
+          tb_slice, 0, tb_y, fb_cols, tb_rows, fb_cols, fb_cols, fb_rows,
+        );
+
+        contexts.push((TileContextMut { ts, tb }, item));
+      }
+
+      return contexts
+        .into_par_iter()
+        .map(|(ctx, item)| f(ctx, item))
+        .collect();
+    }
+
+    // Multi-column tiles (`self.cols > 1`): build disjoint per-tile scratch
+    // buffers, execute in parallel, and scatter results back into frame state.
+    let tile_width = self.tile_width_sb << self.sb_size_log2;
+    let tile_height = self.tile_height_sb << self.sb_size_log2;
+    let tile_width_mi =
+      self.tile_width_sb << (self.sb_size_log2 - MI_SIZE_LOG2);
+    let tile_height_mi =
+      self.tile_height_sb << (self.sb_size_log2 - MI_SIZE_LOG2);
+
+    let mut scratches: Vec<(TileScratch<T>, I)> =
+      Vec::with_capacity(self.tile_count());
+    for (tile_idx, item) in items.enumerate() {
+      let tile_col = tile_idx % self.cols;
+      let tile_row = tile_idx / self.cols;
+      let sbo = PlaneSuperBlockOffset(SuperBlockOffset {
+        x: tile_col * self.tile_width_sb,
+        y: tile_row * self.tile_height_sb,
+      });
+      let x = sbo.0.x << self.sb_size_log2;
+      let y = sbo.0.y << self.sb_size_log2;
+      let width = tile_width.min(self.frame_width - x);
+      let height = tile_height.min(self.frame_height - y);
+      let sb_width = width.align_power_of_two_and_shift(self.sb_size_log2);
+      let sb_height = height.align_power_of_two_and_shift(self.sb_size_log2);
+      let sb_rounded_width = width.align_power_of_two(self.sb_size_log2);
+      let sb_rounded_height = height.align_power_of_two(self.sb_size_log2);
+      let luma_rect =
+        TileRect { x, y, width: sb_rounded_width, height: sb_rounded_height };
+
+      let rec_cfgs: [PlaneConfig; MAX_PLANES] = std::array::from_fn(|p| {
+        let fcfg = &rec.planes[p].cfg;
+        let prect = luma_rect.decimated(fcfg.xdec, fcfg.ydec);
+        PlaneConfig {
+          stride: prect.width,
+          alloc_height: prect.height,
+          width: fcfg.width,
+          height: fcfg.height,
+          xdec: fcfg.xdec,
+          ydec: fcfg.ydec,
+          xpad: 0,
+          ypad: 0,
+          xorigin: 0,
+          yorigin: 0,
+        }
+      });
+      let rec_rects: [Rect; MAX_PLANES] = std::array::from_fn(|p| {
+        let fcfg = &rec.planes[p].cfg;
+        luma_rect.decimated(fcfg.xdec, fcfg.ydec).into()
+      });
+      let rec_planes: [Vec<T>; MAX_PLANES] = std::array::from_fn(|p| {
+        let fp = &rec.planes[p];
+        let r = rec_rects[p];
+        if fp.cfg.width == 0
+          || fp.cfg.height == 0
+          || r.width == 0
+          || r.height == 0
+        {
+          Vec::new()
+        } else {
+          let mut buf = Vec::with_capacity(r.width * r.height);
+          let rx = (fp.cfg.xorigin as isize + r.x) as usize;
+          let ry = (fp.cfg.yorigin as isize + r.y) as usize;
+          for row in 0..r.height {
+            let start = (ry + row) * fp.cfg.stride + rx;
+            buf.extend_from_slice(&fp.data[start..start + r.width]);
+          }
+          buf
+        }
+      });
+
+      let tb_x = tile_col * tile_width_mi;
+      let tb_y = tile_row * tile_height_mi;
+      let tb_cols = tile_width_mi.min(fb.cols - tb_x);
+      let tb_rows = tile_height_mi.min(fb.rows - tb_y);
+      let mut tb_blocks = Vec::with_capacity(tb_cols * tb_rows);
+      for r in 0..tb_rows {
+        tb_blocks.extend_from_slice(&fb[tb_y + r][tb_x..tb_x + tb_cols]);
+      }
+
+      let me_x = sbo.0.x << (self.sb_size_log2 - MI_SIZE_LOG2);
+      let me_y = sbo.0.y << (self.sb_size_log2 - MI_SIZE_LOG2);
+      let me_cols = width >> MI_SIZE_LOG2;
+      let me_rows = height >> MI_SIZE_LOG2;
+      let me_stats: [Vec<MEStats>; REF_FRAMES] = std::array::from_fn(|rf| {
+        let fmvs = &frame_me_stats[rf];
+        let mut buf = Vec::with_capacity(me_cols * me_rows);
+        for r in 0..me_rows {
+          buf.extend_from_slice(&fmvs[me_y + r][me_x..me_x + me_cols]);
+        }
+        buf
+      });
+
+      let rst_rects: [(usize, usize, usize, usize); MAX_PLANES] =
+        std::array::from_fn(|p| {
+          let rp = &fs.restoration.planes[p];
+          get_units_region_dims(
+            &rp.cfg,
+            rp.units.cols,
+            rp.units.rows,
+            sbo,
+            sb_width,
+            sb_height,
+          )
+        });
+      let rst_units: [Vec<RestorationUnit>; MAX_PLANES] =
+        std::array::from_fn(|p| {
+          let (ux, uy, ucols, urows) = rst_rects[p];
+          let units = &fs.restoration.planes[p].units;
+          let mut buf = Vec::with_capacity(ucols * urows);
+          for r in 0..urows {
+            buf.extend_from_slice(&units[uy + r][ux..ux + ucols]);
+          }
+          buf
+        });
+
+      scratches.push((
+        TileScratch {
+          sbo,
+          width,
+          height,
+          rec_cfgs,
+          rec_rects,
+          rec_planes,
+          tb_x,
+          tb_y,
+          tb_cols,
+          tb_rows,
+          tb_blocks,
+          me_x,
+          me_y,
+          me_cols,
+          me_rows,
+          me_stats,
+          rst_rects,
+          rst_units,
+        },
+        item,
+      ));
+    }
+
+    let input = &*fs.input;
+    let input_hres = &*fs.input_hres;
+    let input_qres = &*fs.input_qres;
+    let deblock = &fs.deblock;
+    let segmentation = &fs.segmentation;
+    let rst_cfgs = [
+      &fs.restoration.planes[0].cfg,
+      &fs.restoration.planes[1].cfg,
+      &fs.restoration.planes[2].cfg,
+    ];
+    let sb_size_log2 = self.sb_size_log2;
+    let fb_cols = fb.cols;
+    let fb_rows = fb.rows;
+
+    let done: Vec<(R, TileScratch<T>)> = scratches
+      .into_par_iter()
+      .map(|(mut scratch, item)| {
+        let res = {
+          let [rp0, rp1, rp2] = &mut scratch.rec_planes;
+          let rec_tile = TileMut {
+            planes: [
+              PlaneRegionMut::from_tile_scratch(
+                rp0,
+                &scratch.rec_cfgs[0],
+                scratch.rec_rects[0],
+              ),
+              PlaneRegionMut::from_tile_scratch(
+                rp1,
+                &scratch.rec_cfgs[1],
+                scratch.rec_rects[1],
+              ),
+              PlaneRegionMut::from_tile_scratch(
+                rp2,
+                &scratch.rec_cfgs[2],
+                scratch.rec_rects[2],
+              ),
+            ],
+          };
+
+          let [ru0, ru1, ru2] = &mut scratch.rst_units;
+          let (ux0, uy0, uc0, ur0) = scratch.rst_rects[0];
+          let (ux1, uy1, uc1, ur1) = scratch.rst_rects[1];
+          let (ux2, uy2, uc2, ur2) = scratch.rst_rects[2];
+          let restoration = TileRestorationStateMut {
+            planes: [
+              TileRestorationPlaneMut::from_plane_units(
+                rst_cfgs[0],
+                TileRestorationUnitsMut::from_slice(
+                  ru0, ux0, uy0, uc0, ur0, uc0,
+                ),
+              ),
+              TileRestorationPlaneMut::from_plane_units(
+                rst_cfgs[1],
+                TileRestorationUnitsMut::from_slice(
+                  ru1, ux1, uy1, uc1, ur1, uc1,
+                ),
+              ),
+              TileRestorationPlaneMut::from_plane_units(
+                rst_cfgs[2],
+                TileRestorationUnitsMut::from_slice(
+                  ru2, ux2, uy2, uc2, ur2, uc2,
+                ),
+              ),
+            ],
+          };
+
+          let me_stats = scratch
+            .me_stats
+            .iter_mut()
+            .map(|buf| {
+              TileMEStatsMut::from_slice(
+                buf,
+                scratch.me_x,
+                scratch.me_y,
+                scratch.me_cols,
+                scratch.me_rows,
+                scratch.me_cols,
+              )
+            })
+            .collect();
+
+          let ts = TileStateMut::from_parts(
+            input,
+            input_hres,
+            input_qres,
+            deblock,
+            segmentation,
+            scratch.sbo,
+            sb_size_log2,
+            scratch.width,
+            scratch.height,
+            rec_tile,
+            restoration,
+            me_stats,
+          );
+          let tb = TileBlocksMut::from_slice(
+            &mut scratch.tb_blocks,
+            scratch.tb_x,
+            scratch.tb_y,
+            scratch.tb_cols,
+            scratch.tb_rows,
+            scratch.tb_cols,
+            fb_cols,
+            fb_rows,
+          );
+          f(TileContextMut { ts, tb }, item)
+        };
+        (res, scratch)
+      })
+      .collect();
+
+    let mut results = Vec::with_capacity(done.len());
+    for (res, scratch) in done {
+      for p in 0..MAX_PLANES {
+        let fp = &mut rec.planes[p];
+        let r = scratch.rec_rects[p];
+        if fp.cfg.width != 0
+          && fp.cfg.height != 0
+          && r.width != 0
+          && r.height != 0
+        {
+          let rx = (fp.cfg.xorigin as isize + r.x) as usize;
+          let ry = (fp.cfg.yorigin as isize + r.y) as usize;
+          for row in 0..r.height {
+            let dst_start = (ry + row) * fp.cfg.stride + rx;
+            let src_start = row * r.width;
+            fp.data[dst_start..dst_start + r.width].copy_from_slice(
+              &scratch.rec_planes[p][src_start..src_start + r.width],
+            );
+          }
+        }
+      }
+
+      for r in 0..scratch.tb_rows {
+        let src_start = r * scratch.tb_cols;
+        fb[scratch.tb_y + r][scratch.tb_x..scratch.tb_x + scratch.tb_cols]
+          .copy_from_slice(
+            &scratch.tb_blocks[src_start..src_start + scratch.tb_cols],
+          );
+      }
+
+      for rf in 0..REF_FRAMES {
+        let fmvs = &mut frame_me_stats[rf];
+        for r in 0..scratch.me_rows {
+          let src_start = r * scratch.me_cols;
+          fmvs[scratch.me_y + r][scratch.me_x..scratch.me_x + scratch.me_cols]
+            .copy_from_slice(
+              &scratch.me_stats[rf][src_start..src_start + scratch.me_cols],
+            );
+        }
+      }
+
+      for p in 0..MAX_PLANES {
+        let (ux, uy, ucols, urows) = scratch.rst_rects[p];
+        let units = &mut fs.restoration.planes[p].units;
+        for r in 0..urows {
+          let src_start = r * ucols;
+          units[uy + r][ux..ux + ucols].copy_from_slice(
+            &scratch.rst_units[p][src_start..src_start + ucols],
+          );
+        }
+      }
+
+      results.push(res);
+    }
+    results
   }
+
+  /// Split frame-level structures into disjoint tiles and run `f` on each in parallel.
+  pub fn for_each_tile_mut<T, F>(
+    &self, fs: &mut FrameState<T>, fb: &mut FrameBlocks, f: F,
+  ) where
+    T: Pixel,
+    F: Fn(TileContextMut<'_, T>) + Sync,
+  {
+    self.par_map_tiles_mut(
+      fs,
+      fb,
+      std::iter::repeat_n((), self.tile_count()),
+      |ctx, ()| f(ctx),
+    );
+  }
+}
+
+fn plane_data_from_origin_mut<T: Pixel>(
+  plane: &mut Plane<T>,
+) -> (&PlaneConfig, &mut [T]) {
+  if plane.cfg.width == 0 || plane.cfg.height == 0 {
+    return (&plane.cfg, &mut []);
+  }
+  let origin = plane.cfg.yorigin * plane.cfg.stride + plane.cfg.xorigin;
+  (&plane.cfg, &mut plane.data[origin..])
+}
+
+fn get_units_region_dims(
+  cfg: &RestorationPlaneConfig, rs_cols: usize, rs_rows: usize,
+  sbo: PlaneSuperBlockOffset, sb_width: usize, sb_height: usize,
+) -> (usize, usize, usize, usize) {
+  let sb_h_shift = cfg.sb_h_shift;
+  let sb_v_shift = cfg.sb_v_shift;
+  debug_assert!(sbo.0.x.is_multiple_of(1 << sb_h_shift));
+  debug_assert!(sbo.0.y.is_multiple_of(1 << sb_v_shift));
+
+  let units_x = sbo.0.x >> sb_h_shift;
+  let units_y = sbo.0.y >> sb_v_shift;
+  let units_cols = (sb_width + (1 << sb_h_shift) - 1) >> sb_h_shift;
+  let units_rows = (sb_height + (1 << sb_v_shift) - 1) >> sb_v_shift;
+
+  debug_assert!(units_x < rs_cols + 1);
+  debug_assert!(units_y < rs_rows + 1);
+  debug_assert!(units_x + units_cols <= rs_cols + 1);
+  debug_assert!(units_y + units_rows <= rs_rows + 1);
+
+  let units_x = units_x.min(rs_cols);
+  let units_y = units_y.min(rs_rows);
+  let units_cols = units_cols.min(rs_cols - units_x);
+  let units_rows = units_rows.min(rs_rows - units_y);
+  (units_x, units_y, units_cols, units_rows)
+}
+
+struct TileScratch<T: Pixel> {
+  sbo: PlaneSuperBlockOffset,
+  width: usize,
+  height: usize,
+  rec_cfgs: [PlaneConfig; MAX_PLANES],
+  rec_rects: [Rect; MAX_PLANES],
+  rec_planes: [Vec<T>; MAX_PLANES],
+  tb_x: usize,
+  tb_y: usize,
+  tb_cols: usize,
+  tb_rows: usize,
+  tb_blocks: Vec<Block>,
+  me_x: usize,
+  me_y: usize,
+  me_cols: usize,
+  me_rows: usize,
+  me_stats: [Vec<MEStats>; REF_FRAMES],
+  rst_rects: [(usize, usize, usize, usize); MAX_PLANES],
+  rst_units: [Vec<RestorationUnit>; MAX_PLANES],
 }
 
 /// Container for all tiled views
@@ -190,85 +771,6 @@ pub struct TileContextMut<'a, T: Pixel> {
   pub ts: TileStateMut<'a, T>,
   pub tb: TileBlocksMut<'a>,
 }
-
-/// Iterator over tiled views
-pub struct TileContextIterMut<'a, T: Pixel> {
-  ti: TilingInfo,
-  fs: *mut FrameState<T>,
-  fb: *mut FrameBlocks,
-  frame_me_stats: WriteGuardMEStats<'a>,
-  next: usize,
-}
-
-impl<'a, T: Pixel> Iterator for TileContextIterMut<'a, T> {
-  type Item = TileContextMut<'a, T>;
-
-  fn next(&mut self) -> Option<Self::Item> {
-    if self.next < self.ti.rows * self.ti.cols {
-      let tile_col = self.next % self.ti.cols;
-      let tile_row = self.next / self.ti.cols;
-      let ctx = TileContextMut {
-        ts: {
-          // SAFETY: Multiple tiles mutably access this struct.
-          // The dimensions must be configured correctly to ensure
-          // the tiles do not overlap.
-          let fs = unsafe { &mut *self.fs };
-          // SAFETY: ditto
-          let frame_me_stats = unsafe {
-            let len = self.frame_me_stats.len();
-            let ptr = self.frame_me_stats.as_mut_ptr();
-            std::slice::from_raw_parts_mut(ptr, len)
-          };
-          let sbo = PlaneSuperBlockOffset(SuperBlockOffset {
-            x: tile_col * self.ti.tile_width_sb,
-            y: tile_row * self.ti.tile_height_sb,
-          });
-          let x = sbo.0.x << self.ti.sb_size_log2;
-          let y = sbo.0.y << self.ti.sb_size_log2;
-          let tile_width = self.ti.tile_width_sb << self.ti.sb_size_log2;
-          let tile_height = self.ti.tile_height_sb << self.ti.sb_size_log2;
-          let width = tile_width.min(self.ti.frame_width - x);
-          let height = tile_height.min(self.ti.frame_height - y);
-          TileStateMut::new(
-            fs,
-            sbo,
-            self.ti.sb_size_log2,
-            width,
-            height,
-            frame_me_stats,
-          )
-        },
-        tb: {
-          // SAFETY: Multiple tiles mutably access this struct.
-          // The dimensions must be configured correctly to ensure
-          // the tiles do not overlap.
-          let fb = unsafe { &mut *self.fb };
-          let tile_width_mi =
-            self.ti.tile_width_sb << (self.ti.sb_size_log2 - MI_SIZE_LOG2);
-          let tile_height_mi =
-            self.ti.tile_height_sb << (self.ti.sb_size_log2 - MI_SIZE_LOG2);
-          let x = tile_col * tile_width_mi;
-          let y = tile_row * tile_height_mi;
-          let cols = tile_width_mi.min(fb.cols - x);
-          let rows = tile_height_mi.min(fb.rows - y);
-          TileBlocksMut::new(fb, x, y, cols, rows)
-        },
-      };
-      self.next += 1;
-      Some(ctx)
-    } else {
-      None
-    }
-  }
-
-  fn size_hint(&self) -> (usize, Option<usize>) {
-    let remaining = self.ti.cols * self.ti.rows - self.next;
-    (remaining, Some(remaining))
-  }
-}
-
-impl<T: Pixel> ExactSizeIterator for TileContextIterMut<'_, T> {}
-impl<T: Pixel> FusedIterator for TileContextIterMut<'_, T> {}
 
 #[cfg(test)]
 pub mod test {
@@ -413,17 +915,14 @@ pub mod test {
         1,
         false,
       );
-      let mut iter = ti.tile_iter_mut(&mut fs, &mut fb);
-      assert_eq!(4, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(3, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(2, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(1, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(0, iter.len());
-      assert!(iter.next().is_none());
+      assert_eq!(4, ti.tile_count());
+      let visited = ti.par_map_tiles_mut(
+        &mut fs,
+        &mut fb,
+        0..ti.tile_count(),
+        |_ctx, idx| idx,
+      );
+      assert_eq!(visited, vec![0, 1, 2, 3]);
     }
 
     {
@@ -437,27 +936,14 @@ pub mod test {
         2,
         false,
       );
-      let mut iter = ti.tile_iter_mut(&mut fs, &mut fb);
-      assert_eq!(9, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(8, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(7, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(6, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(5, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(4, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(3, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(2, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(1, iter.len());
-      assert!(iter.next().is_some());
-      assert_eq!(0, iter.len());
-      assert!(iter.next().is_none());
+      assert_eq!(9, ti.tile_count());
+      let visited = ti.par_map_tiles_mut(
+        &mut fs,
+        &mut fb,
+        0..ti.tile_count(),
+        |_ctx, idx| idx,
+      );
+      assert_eq!(visited, (0..9).collect::<Vec<_>>());
     }
   }
 
@@ -483,8 +969,11 @@ pub mod test {
       2,
       false,
     );
-    let iter = ti.tile_iter_mut(&mut fs, &mut fb);
-    let tile_states = iter.map(|ctx| ctx.ts).collect::<Vec<_>>();
+    let rects =
+      ti.par_map_tiles_mut(&mut fs, &mut fb, 0..ti.tile_count(), |ctx, _| {
+        let tile = &ctx.ts.rec;
+        [rect(&tile.planes[0]), rect(&tile.planes[1]), rect(&tile.planes[2])]
+      });
 
     // the frame must be split into 9 tiles:
     //
@@ -493,52 +982,43 @@ pub mod test {
     //   64x64 64x64 32x64     32x32 32x32 16x32     32x32 32x32 16x32
     //   64x16 64x16 32x16     32x 8 32x 8 16x 8     32x 8 32x 8 16x 8
 
-    assert_eq!(9, tile_states.len());
+    assert_eq!(9, rects.len());
 
-    let tile = &tile_states[0].rec; // the top-left tile
-    assert_eq!((0, 0, 64, 64), rect(&tile.planes[0]));
-    assert_eq!((0, 0, 32, 32), rect(&tile.planes[1]));
-    assert_eq!((0, 0, 32, 32), rect(&tile.planes[2]));
+    assert_eq!((0, 0, 64, 64), rects[0][0]); // the top-left tile
+    assert_eq!((0, 0, 32, 32), rects[0][1]);
+    assert_eq!((0, 0, 32, 32), rects[0][2]);
 
-    let tile = &tile_states[1].rec; // the top-middle tile
-    assert_eq!((64, 0, 64, 64), rect(&tile.planes[0]));
-    assert_eq!((32, 0, 32, 32), rect(&tile.planes[1]));
-    assert_eq!((32, 0, 32, 32), rect(&tile.planes[2]));
+    assert_eq!((64, 0, 64, 64), rects[1][0]); // the top-middle tile
+    assert_eq!((32, 0, 32, 32), rects[1][1]);
+    assert_eq!((32, 0, 32, 32), rects[1][2]);
 
-    let tile = &tile_states[2].rec; // the top-right tile
-    assert_eq!((128, 0, 64, 64), rect(&tile.planes[0]));
-    assert_eq!((64, 0, 32, 32), rect(&tile.planes[1]));
-    assert_eq!((64, 0, 32, 32), rect(&tile.planes[2]));
+    assert_eq!((128, 0, 64, 64), rects[2][0]); // the top-right tile
+    assert_eq!((64, 0, 32, 32), rects[2][1]);
+    assert_eq!((64, 0, 32, 32), rects[2][2]);
 
-    let tile = &tile_states[3].rec; // the middle-left tile
-    assert_eq!((0, 64, 64, 64), rect(&tile.planes[0]));
-    assert_eq!((0, 32, 32, 32), rect(&tile.planes[1]));
-    assert_eq!((0, 32, 32, 32), rect(&tile.planes[2]));
+    assert_eq!((0, 64, 64, 64), rects[3][0]); // the middle-left tile
+    assert_eq!((0, 32, 32, 32), rects[3][1]);
+    assert_eq!((0, 32, 32, 32), rects[3][2]);
 
-    let tile = &tile_states[4].rec; // the center tile
-    assert_eq!((64, 64, 64, 64), rect(&tile.planes[0]));
-    assert_eq!((32, 32, 32, 32), rect(&tile.planes[1]));
-    assert_eq!((32, 32, 32, 32), rect(&tile.planes[2]));
+    assert_eq!((64, 64, 64, 64), rects[4][0]); // the center tile
+    assert_eq!((32, 32, 32, 32), rects[4][1]);
+    assert_eq!((32, 32, 32, 32), rects[4][2]);
 
-    let tile = &tile_states[5].rec; // the middle-right tile
-    assert_eq!((128, 64, 64, 64), rect(&tile.planes[0]));
-    assert_eq!((64, 32, 32, 32), rect(&tile.planes[1]));
-    assert_eq!((64, 32, 32, 32), rect(&tile.planes[2]));
+    assert_eq!((128, 64, 64, 64), rects[5][0]); // the middle-right tile
+    assert_eq!((64, 32, 32, 32), rects[5][1]);
+    assert_eq!((64, 32, 32, 32), rects[5][2]);
 
-    let tile = &tile_states[6].rec; // the bottom-left tile
-    assert_eq!((0, 128, 64, 64), rect(&tile.planes[0]));
-    assert_eq!((0, 64, 32, 32), rect(&tile.planes[1]));
-    assert_eq!((0, 64, 32, 32), rect(&tile.planes[2]));
+    assert_eq!((0, 128, 64, 64), rects[6][0]); // the bottom-left tile
+    assert_eq!((0, 64, 32, 32), rects[6][1]);
+    assert_eq!((0, 64, 32, 32), rects[6][2]);
 
-    let tile = &tile_states[7].rec; // the bottom-middle tile
-    assert_eq!((64, 128, 64, 64), rect(&tile.planes[0]));
-    assert_eq!((32, 64, 32, 32), rect(&tile.planes[1]));
-    assert_eq!((32, 64, 32, 32), rect(&tile.planes[2]));
+    assert_eq!((64, 128, 64, 64), rects[7][0]); // the bottom-middle tile
+    assert_eq!((32, 64, 32, 32), rects[7][1]);
+    assert_eq!((32, 64, 32, 32), rects[7][2]);
 
-    let tile = &tile_states[8].rec; // the bottom-right tile
-    assert_eq!((128, 128, 64, 64), rect(&tile.planes[0]));
-    assert_eq!((64, 64, 32, 32), rect(&tile.planes[1]));
-    assert_eq!((64, 64, 32, 32), rect(&tile.planes[2]));
+    assert_eq!((128, 128, 64, 64), rects[8][0]); // the bottom-right tile
+    assert_eq!((64, 64, 32, 32), rects[8][1]);
+    assert_eq!((64, 64, 32, 32), rects[8][2]);
   }
 
   #[inline]
@@ -560,8 +1040,10 @@ pub mod test {
       2,
       false,
     );
-    let iter = ti.tile_iter_mut(&mut fs, &mut fb);
-    let tbs = iter.map(|ctx| ctx.tb).collect::<Vec<_>>();
+    let areas =
+      ti.par_map_tiles_mut(&mut fs, &mut fb, 0..ti.tile_count(), |ctx, _| {
+        b_area(&ctx.tb)
+      });
 
     // the FrameBlocks must be split into 9 TileBlocks:
     //
@@ -569,19 +1051,19 @@ pub mod test {
     //   16x16 16x16  8x16
     //   16x 4 16x4   8x 4
 
-    assert_eq!(9, tbs.len());
+    assert_eq!(9, areas.len());
 
-    assert_eq!((0, 0, 16, 16), b_area(&tbs[0]));
-    assert_eq!((16, 0, 16, 16), b_area(&tbs[1]));
-    assert_eq!((32, 0, 8, 16), b_area(&tbs[2]));
+    assert_eq!((0, 0, 16, 16), areas[0]);
+    assert_eq!((16, 0, 16, 16), areas[1]);
+    assert_eq!((32, 0, 8, 16), areas[2]);
 
-    assert_eq!((0, 16, 16, 16), b_area(&tbs[3]));
-    assert_eq!((16, 16, 16, 16), b_area(&tbs[4]));
-    assert_eq!((32, 16, 8, 16), b_area(&tbs[5]));
+    assert_eq!((0, 16, 16, 16), areas[3]);
+    assert_eq!((16, 16, 16, 16), areas[4]);
+    assert_eq!((32, 16, 8, 16), areas[5]);
 
-    assert_eq!((0, 32, 16, 4), b_area(&tbs[6]));
-    assert_eq!((16, 32, 16, 4), b_area(&tbs[7]));
-    assert_eq!((32, 32, 8, 4), b_area(&tbs[8]));
+    assert_eq!((0, 32, 16, 4), areas[6]);
+    assert_eq!((16, 32, 16, 4), areas[7]);
+    assert_eq!((32, 32, 8, 4), areas[8]);
   }
 
   #[test]
@@ -599,32 +1081,35 @@ pub mod test {
         2,
         false,
       );
-      let iter = ti.tile_iter_mut(&mut fs, &mut fb);
-      let mut tile_states = iter.map(|ctx| ctx.ts).collect::<Vec<_>>();
-
-      {
-        // row 12 of Y-plane of the top-left tile
-        let tile_plane = &mut tile_states[0].rec.planes[0];
-        let row = &mut tile_plane[12];
-        assert_eq!(64, row.len());
-        row[35..41].copy_from_slice(&[4, 42, 12, 18, 15, 31]);
-      }
-
-      {
-        // row 8 of U-plane of the middle-right tile
-        let tile_plane = &mut tile_states[5].rec.planes[1];
-        let row = &mut tile_plane[8];
-        assert_eq!(32, row.len());
-        row[..4].copy_from_slice(&[14, 121, 1, 3]);
-      }
-
-      {
-        // row 1 of V-plane of the bottom-middle tile
-        let tile_plane = &mut tile_states[7].rec.planes[2];
-        let row = &mut tile_plane[1];
-        assert_eq!(32, row.len());
-        row[11..16].copy_from_slice(&[6, 5, 2, 11, 8]);
-      }
+      ti.par_map_tiles_mut(
+        &mut fs,
+        &mut fb,
+        0..ti.tile_count(),
+        |mut ctx, idx| match idx {
+          0 => {
+            // row 12 of Y-plane of the top-left tile
+            let tile_plane = &mut ctx.ts.rec.planes[0];
+            let row = &mut tile_plane[12];
+            assert_eq!(64, row.len());
+            row[35..41].copy_from_slice(&[4, 42, 12, 18, 15, 31]);
+          }
+          5 => {
+            // row 8 of U-plane of the middle-right tile
+            let tile_plane = &mut ctx.ts.rec.planes[1];
+            let row = &mut tile_plane[8];
+            assert_eq!(32, row.len());
+            row[..4].copy_from_slice(&[14, 121, 1, 3]);
+          }
+          7 => {
+            // row 1 of V-plane of the bottom-middle tile
+            let tile_plane = &mut ctx.ts.rec.planes[2];
+            let row = &mut tile_plane[1];
+            assert_eq!(32, row.len());
+            row[11..16].copy_from_slice(&[6, 5, 2, 11, 8]);
+          }
+          _ => {}
+        },
+      );
     }
 
     // check that writes on tiles correctly affected the underlying frame
@@ -663,28 +1148,18 @@ pub mod test {
       2,
       false,
     );
-    let iter = ti.tile_iter_mut(&mut fs, &mut fb);
-    let mut tile_states = iter.map(|ctx| ctx.ts).collect::<Vec<_>>();
+    let unit_dims =
+      ti.par_map_tiles_mut(&mut fs, &mut fb, 0..ti.tile_count(), |ctx, _| {
+        let units = &ctx.ts.restoration.planes[0].units;
+        (units.x(), units.y(), units.cols(), units.rows())
+      });
 
-    assert_eq!(tile_states.len(), 2);
-
-    {
-      let trs = &mut tile_states[0].restoration;
-      let units = &trs.planes[0].units;
-      assert_eq!(units.x(), 0);
-      assert_eq!(units.y(), 0);
-      assert_eq!(units.cols(), 1);
-      assert_eq!(units.rows(), 1);
-    }
-
-    {
-      let trs = &mut tile_states[1].restoration;
-      let units = &trs.planes[0].units;
-      assert_eq!(units.x(), 0);
-      assert_eq!(units.y(), 1);
-      // no units, the tile is too small (less than 1/2 super-block)
-      assert_eq!(units.cols() * units.rows(), 0);
-    }
+    assert_eq!(unit_dims.len(), 2);
+    assert_eq!(unit_dims[0], (0, 0, 1, 1));
+    // no units, the tile is too small (less than 1/2 super-block)
+    assert_eq!(unit_dims[1].0, 0);
+    assert_eq!(unit_dims[1].1, 1);
+    assert_eq!(unit_dims[1].2 * unit_dims[1].3, 0);
   }
 
   #[test]
@@ -702,29 +1177,32 @@ pub mod test {
         1,
         false,
       );
-      let iter = ti.tile_iter_mut(&mut fs, &mut fb);
-      let mut tile_states = iter.map(|ctx| ctx.ts).collect::<Vec<_>>();
-
-      {
-        // unit (1, 0) of Y-plane of the top-left tile
-        let units = &mut tile_states[0].restoration.planes[0].units;
-        units[0][1].filter =
-          RestorationFilter::Wiener { coeffs: [[1, 2, 3], [4, 5, 6]] };
-      }
-
-      {
-        // unit (0, 1) of U-plane of the bottom-right tile
-        let units = &mut tile_states[3].restoration.planes[1].units;
-        units[1][0].filter =
-          RestorationFilter::Sgrproj { set: 42, xqd: [10, 20] };
-      }
-
-      {
-        // unit (1, 1) of V-plane of the bottom-left tile
-        let units = &mut tile_states[2].restoration.planes[2].units;
-        units[1][1].filter =
-          RestorationFilter::Sgrproj { set: 5, xqd: [1, 2] };
-      }
+      ti.par_map_tiles_mut(
+        &mut fs,
+        &mut fb,
+        0..ti.tile_count(),
+        |mut ctx, idx| match idx {
+          0 => {
+            // unit (1, 0) of Y-plane of the top-left tile
+            let units = &mut ctx.ts.restoration.planes[0].units;
+            units[0][1].filter =
+              RestorationFilter::Wiener { coeffs: [[1, 2, 3], [4, 5, 6]] };
+          }
+          3 => {
+            // unit (0, 1) of U-plane of the bottom-right tile
+            let units = &mut ctx.ts.restoration.planes[1].units;
+            units[1][0].filter =
+              RestorationFilter::Sgrproj { set: 42, xqd: [10, 20] };
+          }
+          2 => {
+            // unit (1, 1) of V-plane of the bottom-left tile
+            let units = &mut ctx.ts.restoration.planes[2].units;
+            units[1][1].filter =
+              RestorationFilter::Sgrproj { set: 5, xqd: [1, 2] };
+          }
+          _ => {}
+        },
+      );
     }
 
     // check that writes on tiles correctly affected the underlying restoration units
@@ -763,21 +1241,25 @@ pub mod test {
         2,
         false,
       );
-      let iter = ti.tile_iter_mut(&mut fs, &mut fb);
-      let mut tile_states = iter.map(|ctx| ctx.ts).collect::<Vec<_>>();
-
-      {
-        // block (8, 5) of the top-left tile (of the first ref frame)
-        let me_stats = &mut tile_states[0].me_stats[0];
-        me_stats[5][8].mv = MotionVector { col: 42, row: 38 };
-        println!("{:?}", me_stats[5][8].mv);
-      }
-
-      {
-        // block (4, 2) of the middle-right tile (of ref frame 2)
-        let me_stats = &mut tile_states[5].me_stats[2];
-        me_stats[2][3].mv = MotionVector { col: 2, row: 14 };
-      }
+      ti.par_map_tiles_mut(
+        &mut fs,
+        &mut fb,
+        0..ti.tile_count(),
+        |mut ctx, idx| match idx {
+          0 => {
+            // block (8, 5) of the top-left tile (of the first ref frame)
+            let me_stats = &mut ctx.ts.me_stats[0];
+            me_stats[5][8].mv = MotionVector { col: 42, row: 38 };
+            println!("{:?}", me_stats[5][8].mv);
+          }
+          5 => {
+            // block (4, 2) of the middle-right tile (of ref frame 2)
+            let me_stats = &mut ctx.ts.me_stats[2];
+            me_stats[2][3].mv = MotionVector { col: 2, row: 14 };
+          }
+          _ => {}
+        },
+      );
     }
 
     // check that writes on tiled views affected the underlying motion vectors
@@ -806,35 +1288,38 @@ pub mod test {
         2,
         false,
       );
-      let iter = ti.tile_iter_mut(&mut fs, &mut fb);
-      let mut tbs = iter.map(|ctx| ctx.tb).collect::<Vec<_>>();
-
-      {
-        // top-left tile
-        let tb = &mut tbs[0];
-        // block (4, 3)
-        tb[3][4].n4_w = 42;
-        // block (8, 5)
-        tb[5][8].segmentation_idx = 14;
-      }
-
-      {
-        // middle-right tile
-        let tb = &mut tbs[5];
-        // block (0, 1)
-        tb[1][0].n4_h = 11;
-        // block (7, 5)
-        tb[5][7].cdef_index = 3;
-      }
-
-      {
-        // bottom-middle tile
-        let tb = &mut tbs[7];
-        // block (3, 2)
-        tb[2][3].mode = PredictionMode::PAETH_PRED;
-        // block (1, 1)
-        tb[1][1].n4_w = 8;
-      }
+      ti.par_map_tiles_mut(
+        &mut fs,
+        &mut fb,
+        0..ti.tile_count(),
+        |mut ctx, idx| match idx {
+          0 => {
+            // top-left tile
+            let tb = &mut ctx.tb;
+            // block (4, 3)
+            tb[3][4].n4_w = 42;
+            // block (8, 5)
+            tb[5][8].segmentation_idx = 14;
+          }
+          5 => {
+            // middle-right tile
+            let tb = &mut ctx.tb;
+            // block (0, 1)
+            tb[1][0].n4_h = 11;
+            // block (7, 5)
+            tb[5][7].cdef_index = 3;
+          }
+          7 => {
+            // bottom-middle tile
+            let tb = &mut ctx.tb;
+            // block (3, 2)
+            tb[2][3].mode = PredictionMode::PAETH_PRED;
+            // block (1, 1)
+            tb[1][1].n4_w = 8;
+          }
+          _ => {}
+        },
+      );
     }
 
     // check that writes on tiles correctly affected the underlying blocks

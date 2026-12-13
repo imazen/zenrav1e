@@ -445,15 +445,22 @@ unsafe fn forward_transform_neon<T: Coefficient>(
 ///
 /// - If called with an invalid combination of `tx_size` and `tx_type`
 #[inline]
-pub fn forward_transform<T: Coefficient>(
-  input: &[i16], output: &mut [MaybeUninit<T>], stride: usize,
-  tx_size: TxSize, tx_type: TxType, bd: usize, cpu: CpuFeatureLevel,
+pub fn forward_transform<T: Coefficient, O: crate::util::OutputSlot<T>>(
+  input: &[i16], output: &mut [O], stride: usize, tx_size: TxSize,
+  tx_type: TxType, bd: usize, cpu: CpuFeatureLevel,
 ) {
   assert!(valid_av1_transform(tx_size, tx_type));
   if cpu >= CpuFeatureLevel::NEON {
     // SAFETY: Calls Assembly code.
     unsafe {
-      forward_transform_neon(input, output, stride, tx_size, tx_type, bd);
+      forward_transform_neon(
+        input,
+        O::as_uninit_slice_mut(output),
+        stride,
+        tx_size,
+        tx_type,
+        bd,
+      );
     }
   } else {
     rust::forward_transform(input, output, stride, tx_size, tx_type, bd, cpu);
