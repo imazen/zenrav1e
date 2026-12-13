@@ -267,6 +267,9 @@ pub(crate) struct ContextInner<T: Pixel> {
   /// Cooperative cancellation and progress pulse.
   #[cfg(feature = "stop")]
   pub(crate) stop: how_far::SharedPulse,
+  /// Cumulative encode-work planning for the currently installed pulse.
+  #[cfg(feature = "stop")]
+  pub(crate) progress: Arc<crate::encoder::EncodeProgress>,
 }
 
 impl<T: Pixel> ContextInner<T> {
@@ -344,6 +347,8 @@ impl<T: Pixel> ContextInner<T> {
       frame_hints_q: BTreeMap::new(),
       #[cfg(feature = "stop")]
       stop: how_far::SharedPulse::default(),
+      #[cfg(feature = "stop")]
+      progress: Arc::new(crate::encoder::EncodeProgress::default()),
     }
   }
 
@@ -687,7 +692,10 @@ impl<T: Pixel> ContextInner<T> {
       }
       #[cfg(feature = "stop")]
       {
-        fi.stop = crate::encoder::StopToken::new(self.stop.clone());
+        fi.stop = crate::encoder::StopToken::new(
+          self.stop.clone(),
+          self.progress.clone(),
+        );
       }
       Ok(Some(fi))
     } else {
@@ -708,8 +716,10 @@ impl<T: Pixel> ContextInner<T> {
       assert!(fi.is_some());
       #[cfg(feature = "stop")]
       {
-        fi.as_mut().unwrap().stop =
-          crate::encoder::StopToken::new(self.stop.clone());
+        fi.as_mut().unwrap().stop = crate::encoder::StopToken::new(
+          self.stop.clone(),
+          self.progress.clone(),
+        );
       }
       Ok(fi)
     }

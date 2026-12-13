@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 use std::io::Write;
 use std::mem::MaybeUninit;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::{fmt, io, mem};
 
 use arg_enum_proc_macro::ArgEnum;
@@ -929,10 +929,45 @@ impl SegmentationState {
   }
 }
 
+/// Cumulative stream-progress planning shared by every frame using one
+/// installed pulse.
+///
+/// Encoder output length is not known up front, and positive-bitrate rate
+/// control can insert trial encodes before real output frames. Each actual
+/// frame encode reserves its units here before work starts, then reports into
+/// the caller-owned leaf. This avoids splitting the caller's phase once per
+/// frame: `how-far` permits only one split of a phase.
+#[cfg(feature = "stop")]
+#[derive(Debug, Default)]
+pub(crate) struct EncodeProgress {
+  planned_units: Mutex<u64>,
+}
+
+#[cfg(feature = "stop")]
+impl EncodeProgress {
+  fn add_units(&self, pulse: &dyn how_far::Pulse, units: u64) {
+    if !how_far::Report::may_report(pulse) {
+      return;
+    }
+    let total = {
+      let mut planned =
+        self.planned_units.lock().unwrap_or_else(|error| error.into_inner());
+      *planned = planned.saturating_add(units);
+      *planned
+    };
+    if let Err(error) = pulse.set_total(how_far::Total::Estimated(total)) {
+      pulse.record_issue(error);
+    }
+  }
+}
+
 /// Owned cancellation/progress pulse attached to one frame.
 #[cfg(feature = "stop")]
 #[derive(Clone)]
-pub(crate) struct StopToken(how_far::SharedPulse);
+pub(crate) struct StopToken {
+  pulse: how_far::SharedPulse,
+  progress: Arc<EncodeProgress>,
+}
 
 #[cfg(feature = "stop")]
 impl std::fmt::Debug for StopToken {
@@ -943,18 +978,24 @@ impl std::fmt::Debug for StopToken {
 
 #[cfg(feature = "stop")]
 impl StopToken {
-  pub(crate) fn new(pulse: how_far::SharedPulse) -> Self {
-    Self(pulse)
+  pub(crate) fn new(
+    pulse: how_far::SharedPulse, progress: Arc<EncodeProgress>,
+  ) -> Self {
+    Self { pulse, progress }
   }
 
   #[inline(always)]
   pub(crate) fn check(&self) -> Result<(), enough::StopReason> {
-    self.0.as_pulse().check()
+    self.pulse.as_pulse().check()
   }
 
   #[inline(always)]
   pub(crate) fn pulse(&self) -> &dyn how_far::Pulse {
-    self.0.as_pulse()
+    self.pulse.as_pulse()
+  }
+
+  pub(crate) fn add_frame_units(&self, units: u64) {
+    self.progress.add_units(self.pulse(), units);
   }
 }
 
@@ -1883,7 +1924,10 @@ impl<T: Pixel> FrameInvariants<T> {
       config,
       coded_frame_data: None,
       #[cfg(feature = "stop")]
-      stop: StopToken::new(how_far::SharedPulse::default()),
+      stop: StopToken::new(
+        how_far::SharedPulse::default(),
+        Arc::new(EncodeProgress::default()),
+      ),
     }
   }
 
@@ -5950,32 +5994,13 @@ pub fn encode_frame<T: Pixel>(
   {
     let superblocks = (fi.sb_width as u64).saturating_mul(fi.sb_height as u64);
     // Superblock units dominate the count; one terminal unit accounts for the
-    // frame-level filter/packaging tail so completion is visible before the
-    // child itself finishes.
+    // frame-level filter/packaging tail. Reserve these units on the single
+    // caller-owned leaf before this encode pass. Trial and output encodes both
+    // reserve independently, so later frames and positive-bitrate rate control
+    // cannot exhaust a one-frame child plan.
     let total = superblocks.saturating_add(1);
-    let mut children = fi.stop.pulse().plan(
-      how_far::Execution::Sequence,
-      &[how_far::PhaseSpec::new(
-        "frame_encode",
-        1,
-        how_far::Total::Exact(total),
-      )
-      .units("steps")],
-    );
-    let child = children.pop();
-    if let Some(child) = &child
-      && let Err(error) = how_far::Pulse::start(child)
-    {
-      fi.stop.pulse().record_issue(error);
-    }
-    let frame_pulse = child
-      .as_ref()
-      .map_or(fi.stop.pulse(), |child| child as &dyn how_far::Pulse);
-    let result = encode_frame_impl(fi, fs, inter_cfg, frame_pulse);
-    match child {
-      Some(child) => how_far::Complete::complete(child, result),
-      None => result,
-    }
+    fi.stop.add_frame_units(total);
+    encode_frame_impl(fi, fs, inter_cfg, fi.stop.pulse())
   }
 
   #[cfg(not(feature = "stop"))]

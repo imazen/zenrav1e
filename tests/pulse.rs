@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use how_far_along::{Outcome, Phase, PulseTree, Status, Total, Unstoppable};
+use how_far_along::{Outcome, Phase, PulseTree, Total, Unstoppable};
 use zenrav1e::prelude::*;
 
 fn deterministic_frame(
@@ -62,6 +62,59 @@ fn encode_once(
       Err(err) => return Err(err),
     }
   }
+}
+
+type PacketsAndProgress = (Vec<Vec<u8>>, Vec<(u64, u64)>);
+
+fn encode_stream(
+  mut config: EncoderConfig, pulse: Option<how_far_along::SharedPulse>,
+  frame_count: usize, observer: &how_far_along::Observer,
+) -> Result<PacketsAndProgress, EncoderStatus> {
+  config.still_picture = false;
+  let width = config.width;
+  let height = config.height;
+  let mut ctx: Context<u8> = Config::new()
+    .with_encoder_config(config)
+    .with_threads(1)
+    .new_context()
+    .unwrap();
+  if let Some(pulse) = pulse {
+    ctx.set_pulse(pulse);
+  }
+  for n in 0..frame_count {
+    let mut frame = deterministic_frame(&ctx, width, height);
+    // Make successive reference frames differ without disturbing the small,
+    // deterministic matrix shape.
+    if n != 0 {
+      frame.planes[0]
+        .mut_slice(Default::default())
+        .rows_iter_mut()
+        .next()
+        .unwrap()[0] = (n * 37) as u8;
+    }
+    ctx.send_frame(frame).unwrap();
+  }
+  ctx.flush();
+  let mut packets = Vec::new();
+  let mut progress = Vec::new();
+  loop {
+    match ctx.receive_packet() {
+      Ok(packet) => {
+        progress.push((packet.input_frameno, observer.snapshot().completed));
+        packets.push(packet.data);
+      }
+      Err(EncoderStatus::Encoded) => continue,
+      Err(EncoderStatus::LimitReached) => break,
+      Err(err) => return Err(err),
+    }
+  }
+  Ok((packets, progress))
+}
+
+fn video_config(width: usize, height: usize, bottomup: bool) -> EncoderConfig {
+  let mut config = noise_config(width, height, bottomup);
+  config.still_picture = false;
+  config
 }
 
 fn unhex(hex: &str) -> Vec<u8> {
@@ -134,15 +187,12 @@ fn pulse_counts_each_superblock() {
   tree.finish(Outcome::Succeeded).unwrap();
 
   let snapshot = observer.snapshot();
-  let frame_encode = snapshot
-    .children
-    .iter()
-    .find(|child| child.name == "frame_encode")
-    .expect("frame encode phase");
   // 128x128 is a 2x2 superblock grid; the fifth unit is the packaging tail.
-  assert_eq!(frame_encode.total, Total::Exact(5));
-  assert_eq!(frame_encode.completed, 5);
-  assert!(matches!(frame_encode.status, Status::Finished(Outcome::Succeeded)));
+  // Stream progress is one caller-owned leaf with a revisable estimate rather
+  // than a child re-split for every frame.
+  assert_eq!(snapshot.total, Total::Estimated(5));
+  assert_eq!(snapshot.completed, 5);
+  assert!(snapshot.children.is_empty());
 }
 
 #[test]
@@ -158,14 +208,9 @@ fn reporting_pulse_preserves_bitexact_output() {
 
   let snapshot = observer.snapshot();
   assert_eq!(snapshot.fraction(), Some(1.0));
-  let frame_encode = snapshot
-    .children
-    .iter()
-    .find(|child| child.name == "frame_encode")
-    .expect("frame encode phase");
-  assert!(matches!(frame_encode.status, Status::Finished(Outcome::Succeeded)));
-  assert_eq!(frame_encode.total, Total::Exact(2));
-  assert_eq!(frame_encode.completed, 2);
+  assert!(snapshot.children.is_empty());
+  assert_eq!(snapshot.total, Total::Estimated(2));
+  assert_eq!(snapshot.completed, 2);
 }
 
 struct FireAtPoll(std::sync::Arc<FireAtPollState>);
@@ -226,4 +271,75 @@ fn pulse_cancellation_latency_is_bounded() {
     );
     tree.finish(Outcome::Cancelled).unwrap();
   }
+}
+
+#[test]
+fn pulse_progress_advances_on_every_frame_in_multi_frame_stream() {
+  let tree =
+    PulseTree::new(Phase::new("encode_three", Total::Unknown), Unstoppable);
+  let observer = tree.observer();
+  let shared = how_far_along::Pulse::share(&tree).unwrap();
+  let (packets, progress) =
+    encode_stream(video_config(64, 64, true), Some(shared), 3, &observer)
+      .expect("uncancelled three-frame encode");
+
+  assert_eq!(packets.len(), 3);
+  assert_eq!(progress.len(), 3);
+  for pair in progress.windows(2) {
+    let [before, after] = pair else { unreachable!() };
+    assert!(
+      after.1 > before.1,
+      "progress did not advance on output frame {}: {progress:?}",
+      after.0
+    );
+  }
+  tree.finish(Outcome::Succeeded).unwrap();
+
+  // Three 64x64 output encodes reserve two units each: one superblock plus
+  // the packaging tail. The stream leaf remains exact at the end even though
+  // its total is an estimate while the stream length is unknown.
+  let snapshot = observer.snapshot();
+  assert_eq!(snapshot.total, Total::Estimated(6));
+  assert_eq!(snapshot.completed, 6);
+  assert_eq!(snapshot.fraction(), Some(1.0));
+}
+
+#[test]
+fn pulse_progress_survives_rate_control_trials_on_every_output_frame() {
+  let tree = PulseTree::new(
+    Phase::new("encode_rate_controlled", Total::Unknown),
+    Unstoppable,
+  );
+  let observer = tree.observer();
+  let shared = how_far_along::Pulse::share(&tree).unwrap();
+  let mut config = video_config(64, 64, true);
+  config.bitrate = 100_000;
+  let (packets, progress) = encode_stream(config, Some(shared), 3, &observer)
+    .expect("uncancelled positive-bitrate encode");
+
+  assert_eq!(packets.len(), 3);
+  assert_eq!(progress.len(), 3);
+  for pair in progress.windows(2) {
+    let [before, after] = pair else { unreachable!() };
+    assert!(
+      after.1 > before.1,
+      "progress did not advance on rate-controlled output frame {}: {progress:?}",
+      after.0
+    );
+  }
+  tree.finish(Outcome::Succeeded).unwrap();
+
+  let snapshot = observer.snapshot();
+  let Total::Estimated(total) = snapshot.total else {
+    panic!("stream pulse must retain a revisable estimated total");
+  };
+  assert!(
+    total > 6,
+    "positive-bitrate first-use rate-control trial encodes must be counted too: {snapshot:?}"
+  );
+  assert_eq!(
+    snapshot.completed, total,
+    "every trial and output encode must report all of its reserved units"
+  );
+  assert_eq!(snapshot.fraction(), Some(1.0));
 }
