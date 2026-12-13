@@ -929,10 +929,10 @@ impl SegmentationState {
   }
 }
 
-/// Wrapper around `Arc<dyn Stop>` that implements `Debug` and `Clone`.
+/// Owned cancellation/progress pulse attached to one frame.
 #[cfg(feature = "stop")]
 #[derive(Clone)]
-pub(crate) struct StopToken(Arc<dyn enough::Stop>);
+pub(crate) struct StopToken(how_far::SharedPulse);
 
 #[cfg(feature = "stop")]
 impl std::fmt::Debug for StopToken {
@@ -942,17 +942,19 @@ impl std::fmt::Debug for StopToken {
 }
 
 #[cfg(feature = "stop")]
-impl std::ops::Deref for StopToken {
-  type Target = dyn enough::Stop;
-  fn deref(&self) -> &Self::Target {
-    &*self.0
-  }
-}
-
-#[cfg(feature = "stop")]
 impl StopToken {
-  pub(crate) fn new(stop: Arc<dyn enough::Stop>) -> Self {
-    Self(stop)
+  pub(crate) fn new(pulse: how_far::SharedPulse) -> Self {
+    Self(pulse)
+  }
+
+  #[inline(always)]
+  pub(crate) fn check(&self) -> Result<(), enough::StopReason> {
+    self.0.as_pulse().check()
+  }
+
+  #[inline(always)]
+  pub(crate) fn pulse(&self) -> &dyn how_far::Pulse {
+    self.0.as_pulse()
   }
 }
 
@@ -1881,7 +1883,7 @@ impl<T: Pixel> FrameInvariants<T> {
       config,
       coded_frame_data: None,
       #[cfg(feature = "stop")]
-      stop: StopToken::new(Arc::new(enough::Unstoppable)),
+      stop: StopToken::new(how_far::SharedPulse::default()),
     }
   }
 
@@ -5310,6 +5312,7 @@ fn get_initial_cdfcontext<T: Pixel>(
 #[profiling::function]
 fn encode_tile_group<T: Pixel>(
   fi: &FrameInvariants<T>, fs: &mut FrameState<T>, inter_cfg: &InterConfig,
+  #[cfg(feature = "stop")] frame_pulse: &dyn how_far::Pulse,
 ) -> Result<Vec<u8>, EncoderStatus> {
   let planes =
     if fi.sequence.chroma_sampling == ChromaSampling::Cs400 { 1 } else { 3 };
@@ -5334,7 +5337,14 @@ fn encode_tile_group<T: Pixel>(
     .collect::<Vec<_>>()
     .into_par_iter()
     .map(|(mut ctx, cdf)| {
-      encode_tile(fi, &mut ctx.ts, cdf, &mut ctx.tb, inter_cfg)
+      #[cfg(feature = "stop")]
+      {
+        encode_tile(fi, &mut ctx.ts, cdf, &mut ctx.tb, inter_cfg, frame_pulse)
+      }
+      #[cfg(not(feature = "stop"))]
+      {
+        encode_tile(fi, &mut ctx.ts, cdf, &mut ctx.tb, inter_cfg)
+      }
     })
     .collect::<Result<Vec<_>, _>>()?
     .into_iter()
@@ -5561,6 +5571,7 @@ fn encode_tile<'a, T: Pixel>(
   fi: &FrameInvariants<T>, ts: &'a mut TileStateMut<'_, T>,
   fc: &'a mut CDFContext, blocks: &'a mut TileBlocksMut<'a>,
   inter_cfg: &InterConfig,
+  #[cfg(feature = "stop")] frame_pulse: &dyn how_far::Pulse,
 ) -> Result<(Vec<u8>, EncoderStats), EncoderStatus> {
   let mut enc_stats = EncoderStats::default();
   let mut w = WriterEncoder::new();
@@ -5724,6 +5735,13 @@ fn encode_tile<'a, T: Pixel>(
             &mut last_lru_coded,
             true,
           );
+        }
+      }
+
+      #[cfg(feature = "stop")]
+      {
+        if how_far::Report::may_report(frame_pulse) {
+          how_far::Report::advance(frame_pulse, 1);
         }
       }
     }
@@ -5925,9 +5943,51 @@ fn get_initial_segmentation<T: Pixel>(
 /// # Panics
 ///
 /// - If the frame packets cannot be written
-#[profiling::function]
 pub fn encode_frame<T: Pixel>(
   fi: &FrameInvariants<T>, fs: &mut FrameState<T>, inter_cfg: &InterConfig,
+) -> Result<Vec<u8>, EncoderStatus> {
+  #[cfg(feature = "stop")]
+  {
+    let superblocks = (fi.sb_width as u64).saturating_mul(fi.sb_height as u64);
+    // Superblock units dominate the count; one terminal unit accounts for the
+    // frame-level filter/packaging tail so completion is visible before the
+    // child itself finishes.
+    let total = superblocks.saturating_add(1);
+    let mut children = fi.stop.pulse().plan(
+      how_far::Execution::Sequence,
+      &[how_far::PhaseSpec::new(
+        "frame_encode",
+        1,
+        how_far::Total::Exact(total),
+      )
+      .units("steps")],
+    );
+    let child = children.pop();
+    if let Some(child) = &child
+      && let Err(error) = how_far::Pulse::start(child)
+    {
+      fi.stop.pulse().record_issue(error);
+    }
+    let frame_pulse = child
+      .as_ref()
+      .map_or(fi.stop.pulse(), |child| child as &dyn how_far::Pulse);
+    let result = encode_frame_impl(fi, fs, inter_cfg, frame_pulse);
+    match child {
+      Some(child) => how_far::Complete::complete(child, result),
+      None => result,
+    }
+  }
+
+  #[cfg(not(feature = "stop"))]
+  {
+    encode_frame_impl(fi, fs, inter_cfg)
+  }
+}
+
+#[profiling::function]
+fn encode_frame_impl<T: Pixel>(
+  fi: &FrameInvariants<T>, fs: &mut FrameState<T>, inter_cfg: &InterConfig,
+  #[cfg(feature = "stop")] frame_pulse: &dyn how_far::Pulse,
 ) -> Result<Vec<u8>, EncoderStatus> {
   debug_assert!(!fi.is_show_existing_frame());
   let obu_extension = 0;
@@ -5938,6 +5998,9 @@ pub fn encode_frame<T: Pixel>(
     fs.segmentation = get_initial_segmentation(fi);
     segmentation_optimize(fi, fs);
   }
+  #[cfg(feature = "stop")]
+  let tile_group = encode_tile_group(fi, fs, inter_cfg, frame_pulse)?;
+  #[cfg(not(feature = "stop"))]
   let tile_group = encode_tile_group(fi, fs, inter_cfg)?;
 
   if fi.frame_type == FrameType::KEY {
@@ -5977,6 +6040,12 @@ pub fn encode_frame<T: Pixel>(
   buf2.clear();
 
   packet.write_all(&tile_group).unwrap();
+  #[cfg(feature = "stop")]
+  {
+    if how_far::Report::may_report(frame_pulse) {
+      how_far::Report::advance(frame_pulse, 1);
+    }
+  }
   Ok(packet)
 }
 

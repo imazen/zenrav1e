@@ -264,9 +264,9 @@ pub(crate) struct ContextInner<T: Pixel> {
   t35_q: BTreeMap<u64, Box<[T35]>>,
   /// Optional external per-superblock hints per frame
   frame_hints_q: BTreeMap<u64, Arc<crate::frame::FrameHints>>,
-  /// Cooperative cancellation token.
+  /// Cooperative cancellation and progress pulse.
   #[cfg(feature = "stop")]
-  pub(crate) stop: Arc<dyn enough::Stop>,
+  pub(crate) stop: how_far::SharedPulse,
 }
 
 impl<T: Pixel> ContextInner<T> {
@@ -343,7 +343,7 @@ impl<T: Pixel> ContextInner<T> {
       t35_q: BTreeMap::new(),
       frame_hints_q: BTreeMap::new(),
       #[cfg(feature = "stop")]
-      stop: Arc::new(enough::Unstoppable),
+      stop: how_far::SharedPulse::default(),
     }
   }
 
