@@ -21,6 +21,7 @@ pub struct CDFContextCheckpoint {
   small: usize,
   large: usize,
   interleaved: usize,
+  seq: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -1392,6 +1393,7 @@ impl CDFContextLog {
       small: self.small.data.len(),
       large: self.large.data.len(),
       interleaved: self.interleaved.len(),
+      seq: self.seq,
     }
   }
   #[inline(always)]
@@ -1670,6 +1672,7 @@ impl CDFContextLog {
     }
     self.small.truncate(checkpoint.small);
     self.large.truncate(checkpoint.large);
+    self.seq = checkpoint.seq;
   }
   pub fn clear(&mut self) {
     self.seq = 0;
@@ -2017,5 +2020,47 @@ mod test {
     }
     log.rollback(&mut fc, &cp3);
     std::assert_eq!(fc.partition_cdf[0], orig_part);
+  }
+
+  #[test]
+  fn cdf_log_rollback_rewinds_seq_across_repeated_cycles() {
+    let mut fc = Box::new(CDFContext::new(50));
+    let mut log = CDFContextLog::default();
+    let orig_part = fc.partition_cdf[0];
+    let orig_skip = fc.skip_cdfs[0];
+
+    let outer_cp = log.checkpoint();
+    std::assert_eq!(outer_cp.seq, 0);
+    {
+      let off = fc.offset(&fc.skip_cdfs[0]);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [10, 20];
+    }
+    let loop_cp = log.checkpoint();
+    std::assert_eq!(log.seq, 1);
+
+    for i in 0..5000u16 {
+      {
+        let off = fc.offset(&fc.partition_cdf[0]);
+        let cdf = log.push(&mut fc, off);
+        cdf[0] = i;
+      }
+      {
+        let off = fc.offset(&fc.skip_cdfs[0]);
+        let cdf = log.push(&mut fc, off);
+        cdf[0] = i;
+      }
+      log.rollback(&mut fc, &loop_cp);
+      std::assert_eq!(
+        log.seq,
+        loop_cp.seq,
+        "rollback must rewind seq to avoid u32 wrap across cycles"
+      );
+    }
+
+    log.rollback(&mut fc, &outer_cp);
+    std::assert_eq!(log.seq, 0);
+    std::assert_eq!(fc.partition_cdf[0], orig_part);
+    std::assert_eq!(fc.skip_cdfs[0], orig_skip);
   }
 }

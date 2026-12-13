@@ -24,7 +24,7 @@ use crate::rdo::*;
 use crate::stats::EncoderStats;
 use crate::util::*;
 use std::ops::{Index, IndexMut};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 /// Tiled view of `FrameState`
 ///
@@ -46,22 +46,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 ///
 /// Some others (like `rec`) are written tile-wise, but must be accessible
 /// frame-wise once the tile views vanish (e.g. for deblocking).
-pub(crate) struct RecScatterEntry<'a, T: Pixel> {
-  pub(crate) scratch_addr: usize,
-  pub(crate) target: Arc<Mutex<&'a mut Plane<T>>>,
-  pub(crate) rect: Rect,
-}
-
-pub(crate) struct TileRecScatter<'a, T: Pixel> {
-  pub(crate) entries: Arc<Mutex<Vec<RecScatterEntry<'a, T>>>>,
-}
-
-impl<T: Pixel> std::fmt::Debug for TileRecScatter<'_, T> {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    f.debug_struct("TileRecScatter").finish()
-  }
-}
-
 #[derive(Debug)]
 pub struct TileStateMut<'a, T: Pixel> {
   pub sbo: PlaneSuperBlockOffset,
@@ -113,46 +97,12 @@ pub struct TileStateMut<'a, T: Pixel> {
   /// intraBC (and `speed_settings.prediction.intrabc_hash` is on); `None`
   /// otherwise. Read by the intraBC candidate stage in RDO.
   pub intrabc_hash: Option<Box<IntrabcHashTable>>,
-  pub(crate) rec_scatter: Option<Box<TileRecScatter<'a, T>>>,
 }
 
 impl<T: Pixel> Drop for TileStateMut<'_, T> {
   fn drop(&mut self) {
-    if let Some(scatter) = self.rec_scatter.take() {
-      for p in 0..MAX_PLANES {
-        let src = &self.rec.planes[p];
-        if src.is_null() {
-          continue;
-        }
-        let addr = src.data_ptr() as usize;
-        let entry_opt = {
-          let mut entries =
-            scatter.entries.lock().unwrap_or_else(PoisonError::into_inner);
-          entries
-            .iter()
-            .position(|e| e.scratch_addr == addr)
-            .map(|pos| entries.swap_remove(pos))
-        };
-        let Some(entry) = entry_opt else { continue };
-        let src_rect = src.rect();
-        if src_rect.width != entry.rect.width
-          || src_rect.height != entry.rect.height
-        {
-          continue;
-        }
-        let mut plane =
-          entry.target.lock().unwrap_or_else(PoisonError::into_inner);
-        let dst_stride = plane.cfg.stride;
-        let dx = (plane.cfg.xorigin as isize + entry.rect.x) as usize;
-        let dy = (plane.cfg.yorigin as isize + entry.rect.y) as usize;
-        for (row, src_row) in
-          src.rows_iter().take(entry.rect.height).enumerate()
-        {
-          let dst_start = (dy + row) * dst_stride + dx;
-          plane.data[dst_start..dst_start + entry.rect.width]
-            .copy_from_slice(&src_row[..entry.rect.width]);
-        }
-      }
+    for p in 0..MAX_PLANES {
+      self.rec.planes[p].flush_scatter();
     }
   }
 }
@@ -287,7 +237,6 @@ impl<'a, T: Pixel> TileStateMut<'a, T> {
       // Built by `encode_tile` on intraBC frames; filter/RDO passes that
       // also construct tile states never need it.
       intrabc_hash: None,
-      rec_scatter: None,
     }
   }
 
@@ -350,7 +299,6 @@ impl<'a, T: Pixel> TileStateMut<'a, T> {
       qm_ratio_w: 0,
       qm_ratio_u: 0,
       intrabc_hash: None,
-      rec_scatter: None,
     }
   }
 

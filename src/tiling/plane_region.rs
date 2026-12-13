@@ -13,6 +13,7 @@ use crate::util::*;
 
 use std::iter::FusedIterator;
 use std::ops::{Index, IndexMut};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Rectangle of a plane region, in pixels
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -116,6 +117,17 @@ pub struct PlaneRegion<'a, T: Pixel> {
   rect: Rect,
 }
 
+pub(crate) struct RecScatterTarget<'a, T: Pixel> {
+  pub(crate) target: Arc<Mutex<&'a mut Plane<T>>>,
+  pub(crate) rect: Rect,
+}
+
+impl<T: Pixel> std::fmt::Debug for RecScatterTarget<'_, T> {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("RecScatterTarget").field("rect", &self.rect).finish()
+  }
+}
+
 /// Mutable bounded region of a plane
 ///
 /// This allows to give mutable access to a rectangular area of the plane
@@ -125,6 +137,7 @@ pub struct PlaneRegionMut<'a, T: Pixel> {
   data: &'a mut [T],
   pub plane_cfg: &'a PlaneConfig,
   rect: Rect,
+  scatter: Option<Box<RecScatterTarget<'a, T>>>,
 }
 
 impl<'a, T: Pixel> PlaneRegion<'a, T> {
@@ -141,7 +154,29 @@ impl<'a, T: Pixel> PlaneRegionMut<'a, T> {
   const fn from_parts(
     data: &'a mut [T], plane_cfg: &'a PlaneConfig, rect: Rect,
   ) -> Self {
-    Self { data, plane_cfg, rect }
+    Self { data, plane_cfg, rect, scatter: None }
+  }
+
+  pub(crate) fn from_tile_scratch_with_scatter(
+    data: &'a mut [T], cfg: &'a PlaneConfig, rect: Rect,
+    target: Arc<Mutex<&'a mut Plane<T>>>,
+  ) -> Self {
+    if data.is_empty()
+      || cfg.stride == 0
+      || cfg.width == 0
+      || cfg.height == 0
+      || rect.width == 0
+      || rect.height == 0
+    {
+      return Self::empty(cfg);
+    }
+    let span = (rect.height - 1) * cfg.stride + rect.width;
+    Self {
+      data: &mut data[..span],
+      plane_cfg: cfg,
+      rect,
+      scatter: Some(Box::new(RecScatterTarget { target, rect })),
+    }
   }
 }
 
@@ -436,6 +471,32 @@ plane_region_common!(PlaneRegion, as_ptr);
 plane_region_common!(PlaneRegionMut, as_mut_ptr, mut);
 
 impl<T: Pixel> PlaneRegionMut<'_, T> {
+  #[cold]
+  #[inline(never)]
+  pub(crate) fn flush_scatter(&mut self) {
+    let Some(scatter) = self.scatter.take() else {
+      return;
+    };
+    if self.rect.width != scatter.rect.width
+      || self.rect.height != scatter.rect.height
+      || self.data.is_empty()
+    {
+      return;
+    }
+    let mut plane =
+      scatter.target.lock().unwrap_or_else(PoisonError::into_inner);
+    let dst_stride = plane.cfg.stride;
+    let dx = (plane.cfg.xorigin as isize + scatter.rect.x) as usize;
+    let dy = (plane.cfg.yorigin as isize + scatter.rect.y) as usize;
+    for (row, src_row) in
+      self.rows_iter().take(scatter.rect.height).enumerate()
+    {
+      let dst_start = (dy + row) * dst_stride + dx;
+      plane.data[dst_start..dst_start + scatter.rect.width]
+        .copy_from_slice(&src_row[..scatter.rect.width]);
+    }
+  }
+
   #[inline(always)]
   pub fn data_ptr_mut(&mut self) -> *mut T {
     self.data.as_mut_ptr()

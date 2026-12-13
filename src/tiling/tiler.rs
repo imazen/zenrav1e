@@ -1114,7 +1114,6 @@ impl TilingInfo {
         deblock,
         segmentation,
         rec_targets,
-        rec_scatter_entries: Arc::new(Mutex::new(Vec::new())),
         rec_cfgs_rem: &scratch.rec_cfgs,
         rec_vec_rem: rec_vec.as_mut_slice(),
         fb_cols,
@@ -1232,7 +1231,6 @@ struct TileIterMulti<'a, T: Pixel> {
   deblock: &'a DeblockState,
   segmentation: &'a SegmentationState,
   rec_targets: [Arc<Mutex<&'a mut Plane<T>>>; MAX_PLANES],
-  rec_scatter_entries: Arc<Mutex<Vec<RecScatterEntry<'a, T>>>>,
   rec_cfgs_rem: &'a [PlaneConfig],
   rec_vec_rem: &'a mut [PlaneData<T>],
   fb_cols: usize,
@@ -1268,40 +1266,32 @@ impl<'a, T: Pixel> Iterator for TileIterMulti<'a, T> {
     let rec_pds = [pd0, pd1, pd2];
 
     let mut rec_planes_vec = Vec::with_capacity(MAX_PLANES);
-    {
-      let mut entries = self
-        .rec_scatter_entries
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-      for (p, pd) in rec_pds.into_iter().enumerate() {
-        let cfg = &cfg_head[p];
-        let rect = meta.rec_rects[p];
-        let len = meta.rec_len[p];
-        if len == 0 {
-          rec_planes_vec.push(PlaneRegionMut::empty(cfg));
-        } else {
-          let buf = &mut pd[..len];
-          {
-            let fp = self.rec_targets[p]
-              .lock()
-              .unwrap_or_else(PoisonError::into_inner);
-            let rx = (fp.cfg.xorigin as isize + rect.x) as usize;
-            let ry = (fp.cfg.yorigin as isize + rect.y) as usize;
-            for row in 0..rect.height {
-              let src_start = (ry + row) * fp.cfg.stride + rx;
-              let dst_start = row * cfg.stride;
-              buf[dst_start..dst_start + rect.width]
-                .copy_from_slice(&fp.data[src_start..src_start + rect.width]);
-            }
+    for (p, pd) in rec_pds.into_iter().enumerate() {
+      let cfg = &cfg_head[p];
+      let rect = meta.rec_rects[p];
+      let len = meta.rec_len[p];
+      if len == 0 {
+        rec_planes_vec.push(PlaneRegionMut::empty(cfg));
+      } else {
+        let buf = &mut pd[..len];
+        {
+          let fp =
+            self.rec_targets[p].lock().unwrap_or_else(PoisonError::into_inner);
+          let rx = (fp.cfg.xorigin as isize + rect.x) as usize;
+          let ry = (fp.cfg.yorigin as isize + rect.y) as usize;
+          for row in 0..rect.height {
+            let src_start = (ry + row) * fp.cfg.stride + rx;
+            let dst_start = row * cfg.stride;
+            buf[dst_start..dst_start + rect.width]
+              .copy_from_slice(&fp.data[src_start..src_start + rect.width]);
           }
-          entries.push(RecScatterEntry {
-            scratch_addr: buf.as_ptr() as usize,
-            target: Arc::clone(&self.rec_targets[p]),
-            rect,
-          });
-          rec_planes_vec
-            .push(PlaneRegionMut::from_tile_scratch(buf, cfg, rect));
         }
+        rec_planes_vec.push(PlaneRegionMut::from_tile_scratch_with_scatter(
+          buf,
+          cfg,
+          rect,
+          Arc::clone(&self.rec_targets[p]),
+        ));
       }
     }
     let [p0, p1, p2] = rec_planes_vec.try_into().expect("MAX_PLANES elements");
@@ -1352,12 +1342,17 @@ impl<'a, T: Pixel> Iterator for TileIterMulti<'a, T> {
         self.me_rem = me_tail;
         if mc > 0 && mr > 0 {
           let fmvs = &me_read[rf];
-          let frame_slice = fmvs.stats_slice();
-          for r in 0..mr {
-            let src_start = (meta.me_y + r) * fmvs.cols + meta.me_x;
-            let dst_start = r * mc;
-            me_head[dst_start..dst_start + mc]
-              .copy_from_slice(&frame_slice[src_start..src_start + mc]);
+          let copy_cols = mc.min(fmvs.cols.saturating_sub(meta.me_x));
+          let copy_rows = mr.min(fmvs.rows.saturating_sub(meta.me_y));
+          if copy_cols > 0 && copy_rows > 0 {
+            let frame_slice = fmvs.stats_slice();
+            for r in 0..copy_rows {
+              let src_start = (meta.me_y + r) * fmvs.cols + meta.me_x;
+              let dst_start = r * mc;
+              me_head[dst_start..dst_start + copy_cols].copy_from_slice(
+                &frame_slice[src_start..src_start + copy_cols],
+              );
+            }
           }
         }
         let initial = me_head.to_vec();
@@ -1423,7 +1418,7 @@ impl<'a, T: Pixel> Iterator for TileIterMulti<'a, T> {
       rst_planes_vec.try_into().expect("MAX_PLANES elements");
     let restoration = TileRestorationStateMut { planes: [rp0, rp1, rp2] };
 
-    let mut ts = TileStateMut::from_parts(
+    let ts = TileStateMut::from_parts(
       self.input,
       self.input_hres,
       self.input_qres,
@@ -1437,9 +1432,6 @@ impl<'a, T: Pixel> Iterator for TileIterMulti<'a, T> {
       restoration,
       me_stats,
     );
-    ts.rec_scatter = Some(Box::new(TileRecScatter {
-      entries: Arc::clone(&self.rec_scatter_entries),
-    }));
     Some(TileContextMut { ts, tb })
   }
 
@@ -2394,6 +2386,106 @@ pub mod test {
     let guard = shared_me_ref.read().unwrap();
     assert_eq!(guard[0][1][1].mv, MotionVector { col: 33, row: -12 });
     assert_eq!(guard[0][2][2].mv, MotionVector { col: -9, row: 8 });
+  }
+
+  #[test]
+  fn tile_iter_mut_swap_rec_across_separate_iterators() {
+    let (fi_a, mut fs_a, mut fb_a, rate_a) = setup(192, 144);
+    let (fi_b, mut fs_b, mut fb_b, rate_b) = setup(192, 144);
+    let ti_a = TilingInfo::from_target_tiles(
+      fi_a.sb_size_log2(),
+      fi_a.width,
+      fi_a.height,
+      rate_a,
+      1,
+      0,
+      false,
+    );
+    let ti_b = TilingInfo::from_target_tiles(
+      fi_b.sb_size_log2(),
+      fi_b.width,
+      fi_b.height,
+      rate_b,
+      1,
+      0,
+      false,
+    );
+
+    let mut iter_a = ti_a.tile_iter_mut(&mut fs_a, &mut fb_a);
+    let mut tc_a = iter_a.next().unwrap();
+    {
+      let mut iter_b = ti_b.tile_iter_mut(&mut fs_b, &mut fb_b);
+      let mut tc_b = iter_b.next().unwrap();
+      // Swap rec views across two distinct FrameState iterators.
+      std::mem::swap(&mut tc_a.ts.rec, &mut tc_b.ts.rec);
+      // `tc_b` now holds `fs_a`'s tile; mutate and drop `tc_b` FIRST.
+      tc_b.ts.rec.planes[0][0][0] = 171u16;
+    }
+    // Now `tc_b` and `iter_b` are gone; mutate `tc_a` (holding `fs_b`'s tile)
+    // and drop `tc_a` LAST. Both edits must scatter to their own frames.
+    tc_a.ts.rec.planes[0][0][0] = 213u16;
+    drop(tc_a);
+    drop(iter_a);
+
+    let rec_a = &fs_a.rec.planes[0];
+    let rec_b = &fs_b.rec.planes[0];
+    assert_eq!(
+      rec_a.data[rec_a.cfg.yorigin * rec_a.cfg.stride + rec_a.cfg.xorigin],
+      171u16
+    );
+    assert_eq!(
+      rec_b.data[rec_b.cfg.yorigin * rec_b.cfg.stride + rec_b.cfg.xorigin],
+      213u16
+    );
+  }
+
+  #[test]
+  fn tile_iter_mut_shared_me_shrink_and_partial_field_update() {
+    let (fi, mut fs, mut fb, rate) = setup(192, 144);
+    let ti = TilingInfo::from_target_tiles(
+      fi.sb_size_log2(),
+      fi.width,
+      fi.height,
+      rate,
+      1,
+      0,
+      false,
+    );
+    let shared_me = Arc::clone(&fs.frame_me_stats);
+
+    // 1. Concurrent SAD update in the same cell must survive MV-only tile edit.
+    {
+      let mut iter = ti.tile_iter_mut(&mut fs, &mut fb);
+      let mut tc0 = iter.next().unwrap();
+      {
+        let mut g = shared_me.write().unwrap();
+        g[0][2][2].normalized_sad = 77_777;
+      }
+      tc0.ts.me_stats[0][2][2].mv = MotionVector { col: 15, row: -6 };
+      drop(tc0);
+    }
+    {
+      let g = shared_me.read().unwrap();
+      assert_eq!(g[0][2][2].mv, MotionVector { col: 15, row: -6 });
+      assert_eq!(g[0][2][2].normalized_sad, 77_777);
+    }
+
+    // 2. Shrinking/replacing FrameMEStats between creation, next(), and drop
+    //    must not panic.
+    let mut iter = ti.tile_iter_mut(&mut fs, &mut fb);
+    {
+      let mut g = shared_me.write().unwrap();
+      g[0] = crate::me::FrameMEStats::new(2, 2);
+    }
+    let mut tc0 = iter.next().unwrap();
+    tc0.ts.me_stats[0][10][10].mv = MotionVector { col: 9, row: 9 };
+    {
+      let mut g = shared_me.write().unwrap();
+      g[0] = crate::me::FrameMEStats::new(1, 1);
+    }
+    drop(tc0);
+    let tc1 = iter.next().unwrap();
+    drop(tc1);
   }
 
   #[test]

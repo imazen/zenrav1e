@@ -110,19 +110,23 @@ impl Drop for TileMEStatsMut<'_> {
         scatter.target.write().unwrap_or_else(PoisonError::into_inner);
       let fmvs = &mut guard[scatter.rf];
       let dst_stride = fmvs.cols;
-      let dst = fmvs.stats_slice_mut();
-      for row in 0..scatter.rows {
-        let src_start = row * self.stride;
-        let init_start = row * scatter.cols;
-        let dst_start = (scatter.y + row) * dst_stride + scatter.x;
-        for col in 0..scatter.cols {
-          let cur = self.data[src_start + col];
-          let init = scatter.initial[init_start + col];
-          if cur.mv.row != init.mv.row
-            || cur.mv.col != init.mv.col
-            || cur.normalized_sad != init.normalized_sad
-          {
-            dst[dst_start + col] = cur;
+      let write_cols = scatter.cols.min(dst_stride.saturating_sub(scatter.x));
+      let write_rows = scatter.rows.min(fmvs.rows.saturating_sub(scatter.y));
+      if write_cols > 0 && write_rows > 0 {
+        let dst = fmvs.stats_slice_mut();
+        for row in 0..write_rows {
+          let src_start = row * self.stride;
+          let init_start = row * scatter.cols;
+          let dst_start = (scatter.y + row) * dst_stride + scatter.x;
+          for col in 0..write_cols {
+            let cur = self.data[src_start + col];
+            let init = scatter.initial[init_start + col];
+            if cur.mv != init.mv {
+              dst[dst_start + col].mv = cur.mv;
+            }
+            if cur.normalized_sad != init.normalized_sad {
+              dst[dst_start + col].normalized_sad = cur.normalized_sad;
+            }
           }
         }
       }
