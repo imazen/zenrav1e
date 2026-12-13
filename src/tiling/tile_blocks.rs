@@ -16,6 +16,7 @@ use crate::transform::*;
 use std::cmp;
 use std::fmt;
 use std::ops::{Index, IndexMut};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Tiled view of `FrameBlocks`
 pub struct TileBlocks<'a> {
@@ -29,6 +30,15 @@ pub struct TileBlocks<'a> {
   frame_rows: usize,
 }
 
+pub(crate) struct TileBlocksScatter<'a> {
+  pub(crate) target: Arc<Mutex<&'a mut [Block]>>,
+  pub(crate) x: usize,
+  pub(crate) y: usize,
+  pub(crate) cols: usize,
+  pub(crate) rows: usize,
+  pub(crate) dst_stride: usize,
+}
+
 /// Mutable tiled view of `FrameBlocks`
 pub struct TileBlocksMut<'a> {
   data: &'a mut [Block],
@@ -40,6 +50,69 @@ pub struct TileBlocksMut<'a> {
   stride: usize,
   frame_cols: usize,
   frame_rows: usize,
+  scatter: Option<Box<TileBlocksScatter<'a>>>,
+}
+
+impl<'a> TileBlocks<'a> {
+  #[inline(always)]
+  #[allow(clippy::too_many_arguments)]
+  const fn from_parts(
+    data: &'a [Block], x: usize, y: usize, cols: usize, rows: usize,
+    stride: usize, frame_cols: usize, frame_rows: usize,
+  ) -> Self {
+    Self { data, x, y, cols, rows, stride, frame_cols, frame_rows }
+  }
+}
+
+impl<'a> TileBlocksMut<'a> {
+  #[inline(always)]
+  #[allow(clippy::too_many_arguments)]
+  const fn from_parts(
+    data: &'a mut [Block], x: usize, y: usize, cols: usize, rows: usize,
+    stride: usize, frame_cols: usize, frame_rows: usize,
+  ) -> Self {
+    Self {
+      data,
+      x,
+      y,
+      cols,
+      rows,
+      stride,
+      frame_cols,
+      frame_rows,
+      scatter: None,
+    }
+  }
+
+  #[inline(always)]
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) fn from_slice_with_scatter(
+    data: &'a mut [Block], x: usize, y: usize, cols: usize, rows: usize,
+    stride: usize, frame_cols: usize, frame_rows: usize,
+    scatter: Option<Box<TileBlocksScatter<'a>>>,
+  ) -> Self {
+    let mut tb =
+      Self::from_slice(data, x, y, cols, rows, stride, frame_cols, frame_rows);
+    if cols > 0 && rows > 0 {
+      tb.scatter = scatter;
+    }
+    tb
+  }
+}
+
+impl Drop for TileBlocksMut<'_> {
+  fn drop(&mut self) {
+    if let Some(scatter) = self.scatter.take() {
+      let mut dst =
+        scatter.target.lock().unwrap_or_else(PoisonError::into_inner);
+      for row in 0..scatter.rows {
+        let src_start = row * self.stride;
+        let dst_start = (scatter.y + row) * scatter.dst_stride + scatter.x;
+        dst[dst_start..dst_start + scatter.cols]
+          .copy_from_slice(&self.data[src_start..src_start + scatter.cols]);
+      }
+    }
+  }
 }
 
 // common impl for TileBlocks and TileBlocksMut
@@ -67,16 +140,16 @@ macro_rules! tile_blocks_common {
           let span = (rows - 1) * frame_cols + cols;
           & $($opt_mut)? frame_blocks.$slice_fn()[start..start + span]
         };
-        Self {
+        Self::from_parts(
           data,
           x,
           y,
           cols,
           rows,
-          stride: frame_cols,
+          frame_cols,
           frame_cols,
           frame_rows,
-        }
+        )
       }
 
       #[inline(always)]
@@ -97,7 +170,7 @@ macro_rules! tile_blocks_common {
           let span = (rows - 1) * stride + cols;
           & $($opt_mut)? data[..span]
         };
-        Self {
+        Self::from_parts(
           data,
           x,
           y,
@@ -106,7 +179,7 @@ macro_rules! tile_blocks_common {
           stride,
           frame_cols,
           frame_rows,
-        }
+        )
       }
 
       pub fn subregion(
@@ -229,16 +302,16 @@ tile_blocks_common!(TileBlocksMut, blocks_slice_mut, mut);
 impl TileBlocksMut<'_> {
   #[inline(always)]
   pub fn reborrow(&mut self) -> TileBlocksMut<'_> {
-    TileBlocksMut {
-      data: self.data,
-      x: self.x,
-      y: self.y,
-      cols: self.cols,
-      rows: self.rows,
-      stride: self.stride,
-      frame_cols: self.frame_cols,
-      frame_rows: self.frame_rows,
-    }
+    TileBlocksMut::from_parts(
+      self.data,
+      self.x,
+      self.y,
+      self.cols,
+      self.rows,
+      self.stride,
+      self.frame_cols,
+      self.frame_rows,
+    )
   }
 
   #[inline(always)]
@@ -267,16 +340,16 @@ impl TileBlocksMut<'_> {
       let span = (rows - 1) * self.stride + cols;
       &mut self.data[start..start + span]
     };
-    TileBlocksMut {
+    TileBlocksMut::from_parts(
       data,
-      x: self.x + x,
-      y: self.y + y,
+      self.x + x,
+      self.y + y,
       cols,
       rows,
-      stride: self.stride,
-      frame_cols: self.frame_cols,
-      frame_rows: self.frame_rows,
-    }
+      self.stride,
+      self.frame_cols,
+      self.frame_rows,
+    )
   }
 
   #[inline(always)]

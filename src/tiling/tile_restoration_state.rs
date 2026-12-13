@@ -13,6 +13,7 @@ use crate::lrf::*;
 use crate::util::Pixel;
 
 use std::ops::{Index, IndexMut};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Tiled view of `RestorationUnits`
 #[derive(Debug)]
@@ -27,6 +28,16 @@ pub struct TileRestorationUnits<'a> {
   stride: usize,
 }
 
+#[derive(Debug)]
+pub(crate) struct TileRestorationScatter<'a> {
+  pub(crate) target: Arc<Mutex<&'a mut [RestorationUnit]>>,
+  pub(crate) x: usize,
+  pub(crate) y: usize,
+  pub(crate) cols: usize,
+  pub(crate) rows: usize,
+  pub(crate) dst_stride: usize,
+}
+
 /// Mutable tiled view of `RestorationUnits`
 #[derive(Debug)]
 pub struct TileRestorationUnitsMut<'a> {
@@ -38,6 +49,55 @@ pub struct TileRestorationUnitsMut<'a> {
   rows: usize,
   /// number of cols in the underlying `FrameRestorationUnits`
   stride: usize,
+  scatter: Option<Box<TileRestorationScatter<'a>>>,
+}
+
+impl<'a> TileRestorationUnits<'a> {
+  #[inline(always)]
+  const fn from_parts(
+    data: &'a [RestorationUnit], x: usize, y: usize, cols: usize, rows: usize,
+    stride: usize,
+  ) -> Self {
+    Self { data, x, y, cols, rows, stride }
+  }
+}
+
+impl<'a> TileRestorationUnitsMut<'a> {
+  #[inline(always)]
+  const fn from_parts(
+    data: &'a mut [RestorationUnit], x: usize, y: usize, cols: usize,
+    rows: usize, stride: usize,
+  ) -> Self {
+    Self { data, x, y, cols, rows, stride, scatter: None }
+  }
+
+  #[inline(always)]
+  pub(crate) fn from_slice_with_scatter(
+    data: &'a mut [RestorationUnit], x: usize, y: usize, cols: usize,
+    rows: usize, stride: usize,
+    scatter: Option<Box<TileRestorationScatter<'a>>>,
+  ) -> Self {
+    let mut ru = Self::from_slice(data, x, y, cols, rows, stride);
+    if cols > 0 && rows > 0 {
+      ru.scatter = scatter;
+    }
+    ru
+  }
+}
+
+impl Drop for TileRestorationUnitsMut<'_> {
+  fn drop(&mut self) {
+    if let Some(scatter) = self.scatter.take() {
+      let mut dst =
+        scatter.target.lock().unwrap_or_else(PoisonError::into_inner);
+      for row in 0..scatter.rows {
+        let src_start = row * self.stride;
+        let dst_start = (scatter.y + row) * scatter.dst_stride + scatter.x;
+        dst[dst_start..dst_start + scatter.cols]
+          .copy_from_slice(&self.data[src_start..src_start + scatter.cols]);
+      }
+    }
+  }
 }
 
 // common impl for TileRestorationUnits and TileRestorationUnitsMut
@@ -65,14 +125,14 @@ macro_rules! tile_restoration_units_common {
           // on edges, a tile may contain no restoration units
           & $($opt_mut)? []
         };
-        Self {
+        Self::from_parts(
           data,
           x,
           y,
           cols,
           rows,
           stride,
-        }
+        )
       }
 
       #[inline(always)]
@@ -90,14 +150,14 @@ macro_rules! tile_restoration_units_common {
           let span = (rows - 1) * stride + cols;
           & $($opt_mut)? data[..span]
         };
-        Self {
+        Self::from_parts(
           data,
           x,
           y,
           cols,
           rows,
           stride,
-        }
+        )
       }
 
       #[inline(always)]

@@ -204,9 +204,14 @@ impl<T: Pixel> Tile<'_, T> {
 
 impl<T: Pixel> TileMut<'_, T> {
   #[inline(always)]
-  pub fn home(self) -> Self {
-    let [p0, p1, p2] = self.planes;
-    Self { planes: [p0.home(), p1.home(), p2.home()] }
+  pub fn home(&self) -> Tile<'_, T> {
+    Tile {
+      planes: [
+        self.planes[0].home(),
+        self.planes[1].home(),
+        self.planes[2].home(),
+      ],
+    }
   }
 
   #[inline(always)]

@@ -1349,27 +1349,32 @@ impl<const ENTRY_LEN: usize> CDFContextLogPartition<ENTRY_LEN> {
       const COEFF_EOB_SIZE: usize = sz(|c| &c.coeff_base_eob_cdf);
       for entry in self.data[checkpoint..].iter().rev() {
         let offset = entry[ENTRY_LEN - 2] as usize;
-        let rel_base = offset.wrapping_sub(COEFF_BASE_OFF);
-        if rel_base < COEFF_BASE_SIZE {
-          fc.coeff_base_cdf.as_flattened_mut().as_flattened_mut()
-            [rel_base >> 3] = [entry[0], entry[1], entry[2], entry[3]];
-          continue;
-        }
-        let rel_br = offset.wrapping_sub(COEFF_BR_OFF);
-        if rel_br < COEFF_BR_SIZE {
-          fc.coeff_br_cdf.as_flattened_mut().as_flattened_mut()[rel_br >> 3] =
-            [entry[0], entry[1], entry[2], entry[3]];
-          continue;
-        }
-        let rel_eob = offset.wrapping_sub(COEFF_EOB_OFF);
-        if rel_eob < COEFF_EOB_SIZE {
-          fc.coeff_base_eob_cdf.as_flattened_mut().as_flattened_mut()
-            [rel_eob / 6] = [entry[0], entry[1], entry[2]];
-          continue;
+        let cdf_len = entry[ENTRY_LEN - 1] as usize;
+        debug_assert!(cdf_len + 2 <= ENTRY_LEN);
+        if cdf_len == 4 {
+          let rel_base = offset.wrapping_sub(COEFF_BASE_OFF);
+          if rel_base < COEFF_BASE_SIZE {
+            fc.coeff_base_cdf.as_flattened_mut().as_flattened_mut()
+              [rel_base >> 3] = [entry[0], entry[1], entry[2], entry[3]];
+            continue;
+          }
+          let rel_br = offset.wrapping_sub(COEFF_BR_OFF);
+          if rel_br < COEFF_BR_SIZE {
+            fc.coeff_br_cdf.as_flattened_mut().as_flattened_mut()
+              [rel_br >> 3] = [entry[0], entry[1], entry[2], entry[3]];
+            continue;
+          }
+        } else if cdf_len == 3 {
+          let rel_eob = offset.wrapping_sub(COEFF_EOB_OFF);
+          if rel_eob < COEFF_EOB_SIZE {
+            fc.coeff_base_eob_cdf.as_flattened_mut().as_flattened_mut()
+              [rel_eob / 6] = [entry[0], entry[1], entry[2]];
+            continue;
+          }
         }
         fc.rollback_small_other(
           offset,
-          entry[ENTRY_LEN - 1] as usize,
+          cdf_len,
           [entry[0], entry[1], entry[2], entry[3]],
         );
       }
@@ -1701,5 +1706,32 @@ mod test {
       check_cdf!(fc.nmv_context.comps[i].fp_cdf);
       check_cdf!(fc.nmv_context.comps[i].classes_cdf);
     }
+  }
+
+  #[test]
+  fn cdf_log_rollback_partial_coeff_base_preserves_trailing_words() {
+    let mut fc = Box::new(CDFContext::new(50));
+    let mut log = CDFContextLog::default();
+    let cp = log.checkpoint();
+
+    fc.coeff_base_cdf[0][0][0] = [111, 222, 333, 444];
+    {
+      let partial: *const [u16; 2] =
+        fc.coeff_base_cdf[0][0][0].first_chunk::<2>().unwrap();
+      let off = fc.offset(partial);
+      let cdf = log.push(&mut fc, off);
+      cdf[0] = 999;
+      cdf[1] = 888;
+    }
+    // Modify the trailing two words outside the 2-word snapshot after pushing.
+    fc.coeff_base_cdf[0][0][0][2] = 555;
+    fc.coeff_base_cdf[0][0][0][3] = 666;
+
+    log.rollback(&mut fc, &cp);
+    std::assert_eq!(
+      fc.coeff_base_cdf[0][0][0],
+      [111, 222, 555, 666],
+      "2-word rollback must restore only the saved prefix and preserve trailing words"
+    );
   }
 }

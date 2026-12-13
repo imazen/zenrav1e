@@ -644,9 +644,25 @@ pub struct CandidateMV {
   pub weight: u32,
 }
 
+#[derive(Default)]
+pub(crate) struct TileIterScratch {
+  pub(crate) rec: Option<Box<dyn std::any::Any + Send + Sync>>,
+  pub(crate) rec_cfgs: Vec<crate::frame::PlaneConfig>,
+  pub(crate) blocks: Vec<Block>,
+  pub(crate) me_stats: Vec<crate::me::MEStats>,
+  pub(crate) restoration: Vec<crate::lrf::RestorationUnit>,
+}
+
+impl Clone for TileIterScratch {
+  fn clone(&self) -> Self {
+    Self::default()
+  }
+}
+
 #[derive(Clone)]
 pub struct FrameBlocks {
   blocks: Box<[Block]>,
+  pub(crate) tile_iter_scratch: TileIterScratch,
   pub cols: usize,
   pub rows: usize,
 }
@@ -655,6 +671,7 @@ impl FrameBlocks {
   pub fn new(cols: usize, rows: usize) -> Self {
     Self {
       blocks: vec![Block::default(); cols * rows].into_boxed_slice(),
+      tile_iter_scratch: TileIterScratch::default(),
       cols,
       rows,
     }
@@ -678,6 +695,13 @@ impl FrameBlocks {
   #[inline(always)]
   pub(crate) fn blocks_slice_mut(&mut self) -> &mut [Block] {
     &mut self.blocks
+  }
+
+  #[inline(always)]
+  pub(crate) fn split_parts_mut(
+    &mut self,
+  ) -> (&mut [Block], &mut TileIterScratch) {
+    (&mut self.blocks, &mut self.tile_iter_scratch)
   }
 }
 

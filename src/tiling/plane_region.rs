@@ -127,6 +127,24 @@ pub struct PlaneRegionMut<'a, T: Pixel> {
   rect: Rect,
 }
 
+impl<'a, T: Pixel> PlaneRegion<'a, T> {
+  #[inline(always)]
+  const fn from_parts(
+    data: &'a [T], plane_cfg: &'a PlaneConfig, rect: Rect,
+  ) -> Self {
+    Self { data, plane_cfg, rect }
+  }
+}
+
+impl<'a, T: Pixel> PlaneRegionMut<'a, T> {
+  #[inline(always)]
+  const fn from_parts(
+    data: &'a mut [T], plane_cfg: &'a PlaneConfig, rect: Rect,
+  ) -> Self {
+    Self { data, plane_cfg, rect }
+  }
+}
+
 // common impl for PlaneRegion and PlaneRegionMut
 macro_rules! plane_region_common {
   // $name: PlaneRegion or PlaneRegionMut
@@ -141,11 +159,11 @@ macro_rules! plane_region_common {
 
       #[cold]
       pub fn empty(plane_cfg : &'a PlaneConfig) -> Self {
-        Self {
-          data: & $($opt_mut)? [],
+        Self::from_parts(
+          & $($opt_mut)? [],
           plane_cfg,
-          rect: Rect::default(),
-        }
+          Rect::default(),
+        )
       }
 
       /// # Panics
@@ -165,11 +183,11 @@ macro_rules! plane_region_common {
           + cfg.xorigin as isize
           + rect.x) as usize;
         let span = (rect.height - 1) * cfg.stride + rect.width;
-        Self {
-          data: & $($opt_mut)? data[origin..origin + span],
-          plane_cfg: cfg,
+        Self::from_parts(
+          & $($opt_mut)? data[origin..origin + span],
+          cfg,
           rect,
-        }
+        )
       }
 
       /// Constructs a region backed by a slice whose origin already points to `(rect.x, rect.y)`.
@@ -187,11 +205,11 @@ macro_rules! plane_region_common {
           return Self::empty(cfg);
         }
         let span = (rect.height - 1) * cfg.stride + rect.width;
-        Self {
-          data: & $($opt_mut)? data[..span],
-          plane_cfg: cfg,
+        Self::from_parts(
+          & $($opt_mut)? data[..span],
+          cfg,
           rect,
-        }
+        )
       }
 
       #[inline(always)]
@@ -492,15 +510,15 @@ impl<T: Pixel> PlaneRegionMut<'_, T> {
       width: rect.width,
       height: rect.height,
     };
-    PlaneRegionMut { data, plane_cfg: self.plane_cfg, rect: absolute_rect }
+    PlaneRegionMut::from_parts(data, self.plane_cfg, absolute_rect)
   }
 
-  /// Return an equivalent `PlaneRegionMut` with origin homed to 0,0.
+  /// Return an equivalent `PlaneRegion` with origin homed to 0,0.
   #[inline(always)]
-  pub fn home(self) -> Self {
+  pub fn home(&self) -> PlaneRegion<'_, T> {
     let home_rect =
       Rect { x: 0, y: 0, width: self.rect.width, height: self.rect.height };
-    Self { data: self.data, plane_cfg: self.plane_cfg, rect: home_rect }
+    PlaneRegion { data: self.data, plane_cfg: self.plane_cfg, rect: home_rect }
   }
 
   #[inline(always)]
@@ -850,4 +868,17 @@ fn plane_region_home_borrows_const() {
   let h2 = pr.home();
   assert_eq!(*h1.rect(), Rect { x: 0, y: 0, width: 8, height: 8 });
   assert_eq!(*h2.rect(), Rect { x: 0, y: 0, width: 8, height: 8 });
+}
+
+#[test]
+fn plane_region_mut_home_borrows_const() {
+  let mut p = Plane::<u8>::new(16, 16, 0, 0, 0, 0);
+  let mut pr =
+    PlaneRegionMut::new(&mut p, Rect { x: 4, y: 4, width: 8, height: 8 });
+  {
+    let h = pr.home();
+    assert_eq!(*h.rect(), Rect { x: 0, y: 0, width: 8, height: 8 });
+  }
+  pr[0][0] = 77;
+  assert_eq!(pr.home()[0][0], 77);
 }

@@ -20,7 +20,7 @@ use crate::util::*;
 use rayon::iter::*;
 use std::iter::FusedIterator;
 use std::mem::size_of;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use v_frame::plane::PlaneData;
 
 pub const MAX_TILE_WIDTH: usize = 4096;
@@ -851,36 +851,107 @@ impl TilingInfo {
     );
   }
 
-  /// Split frame-level structures into single-column tiles sequentially.
+  /// Split frame-level structures into disjoint mutable tiles sequentially.
   ///
-  /// For multi-column tilings (`self.cols > 1`), use [`Self::par_map_tiles_mut`]
-  /// or [`Self::for_each_tile_mut`].
-  ///
-  /// # Panics
-  ///
-  /// - If `self.cols > 1`, or if `fs.frame_me_stats` has multiple strong refs.
+  /// Uses zero-copy `split_at_mut` row bands when `self.cols == 1` and
+  /// `fs.frame_me_stats` has a unique `Arc` owner, and per-tile scratch buffers
+  /// with scatter-on-drop otherwise (so multi-column tilings and shared
+  /// `frame_me_stats` both work safely without panicking).
   pub fn tile_iter_mut<'a, T: Pixel>(
     &self, fs: &'a mut FrameState<T>, fb: &'a mut FrameBlocks,
   ) -> TileContextIterMut<'a, T> {
-    assert_eq!(
-      self.cols, 1,
-      "TilingInfo::tile_iter_mut requires single-column tiling; use par_map_tiles_mut or for_each_tile_mut for multi-column tilings"
-    );
-    let rec = Arc::make_mut(&mut fs.rec);
-    let [rec_p0, rec_p1, rec_p2] = &mut rec.planes;
-    let (cfg0, rem0) = plane_data_from_origin_mut(rec_p0);
-    let (cfg1, rem1) = plane_data_from_origin_mut(rec_p1);
-    let (cfg2, rem2) = plane_data_from_origin_mut(rec_p2);
+    if self.cols == 1 && Arc::get_mut(&mut fs.frame_me_stats).is_some() {
+      let rec = Arc::make_mut(&mut fs.rec);
+      let [rec_p0, rec_p1, rec_p2] = &mut rec.planes;
+      let (cfg0, rem0) = plane_data_from_origin_mut(rec_p0);
+      let (cfg1, rem1) = plane_data_from_origin_mut(rec_p1);
+      let (cfg2, rem2) = plane_data_from_origin_mut(rec_p2);
 
-    let frame_me_stats = Arc::get_mut(&mut fs.frame_me_stats)
-      .expect(
-        "TilingInfo::tile_iter_mut requires uniquely owned frame_me_stats",
-      )
-      .get_mut()
-      .unwrap_or_else(PoisonError::into_inner);
-    let me_cols_frame = std::array::from_fn(|rf| frame_me_stats[rf].cols);
-    let me_rows_frame = std::array::from_fn(|rf| frame_me_stats[rf].rows);
-    let [m0, m1, m2, m3, m4, m5, m6, m7] = frame_me_stats;
+      let frame_me_stats = Arc::get_mut(&mut fs.frame_me_stats)
+        .expect("checked unique above")
+        .get_mut()
+        .unwrap_or_else(PoisonError::into_inner);
+      let me_cols_frame = std::array::from_fn(|rf| frame_me_stats[rf].cols);
+      let me_rows_frame = std::array::from_fn(|rf| frame_me_stats[rf].rows);
+      let [m0, m1, m2, m3, m4, m5, m6, m7] = frame_me_stats;
+
+      let [rst_p0, rst_p1, rst_p2] = &mut fs.restoration.planes;
+      let rst_cfgs = [&rst_p0.cfg, &rst_p1.cfg, &rst_p2.cfg];
+      let rst_frame_dims = [
+        (rst_p0.units.cols, rst_p0.units.rows),
+        (rst_p1.units.cols, rst_p1.units.rows),
+        (rst_p2.units.cols, rst_p2.units.rows),
+      ];
+
+      return TileContextIterMut {
+        inner: TileIterInner::SingleCol(Box::new(TileIterSingleCol {
+          ti: *self,
+          input: &*fs.input,
+          input_hres: &*fs.input_hres,
+          input_qres: &*fs.input_qres,
+          deblock: &fs.deblock,
+          segmentation: &fs.segmentation,
+          rec_cfgs: [cfg0, cfg1, cfg2],
+          rec_rems: [rem0, rem1, rem2],
+          fb_cols: fb.cols,
+          fb_rows: fb.rows,
+          fb_rem: fb.blocks_slice_mut(),
+          me_cols_frame,
+          me_rows_frame,
+          me_rems: [
+            m0.stats_slice_mut(),
+            m1.stats_slice_mut(),
+            m2.stats_slice_mut(),
+            m3.stats_slice_mut(),
+            m4.stats_slice_mut(),
+            m5.stats_slice_mut(),
+            m6.stats_slice_mut(),
+            m7.stats_slice_mut(),
+          ],
+          rst_cfgs,
+          rst_frame_dims,
+          rst_rems: [
+            rst_p0.units.units_slice_mut(),
+            rst_p1.units.units_slice_mut(),
+            rst_p2.units.units_slice_mut(),
+          ],
+          next_row: 0,
+        })),
+      };
+    }
+
+    // General path: works for arbitrary `cols > 1` tilings and/or shared
+    // `Arc<RwLock<...>>` ownership of `fs.frame_me_stats`. Each tile receives
+    // disjoint slices backed by `fb.tile_iter_scratch` plus scatter-on-drop
+    // guards that write modified tiles back into `fs`/`fb`.
+    let tile_count = self.tile_count();
+    let tile_width = self.tile_width_sb << self.sb_size_log2;
+    let tile_height = self.tile_height_sb << self.sb_size_log2;
+    let tile_width_mi =
+      self.tile_width_sb << (self.sb_size_log2 - MI_SIZE_LOG2);
+    let tile_height_mi =
+      self.tile_height_sb << (self.sb_size_log2 - MI_SIZE_LOG2);
+
+    let input = &*fs.input;
+    let input_hres = &*fs.input_hres;
+    let input_qres = &*fs.input_qres;
+    let deblock = &fs.deblock;
+    let segmentation = &fs.segmentation;
+    let me_target = &fs.frame_me_stats;
+
+    let rec = Arc::make_mut(&mut fs.rec);
+    let [rp0, rp1, rp2] = &mut rec.planes;
+    let src_rec_cfgs = [rp0.cfg.clone(), rp1.cfg.clone(), rp2.cfg.clone()];
+    let rec_targets = [
+      Arc::new(Mutex::new(rp0)),
+      Arc::new(Mutex::new(rp1)),
+      Arc::new(Mutex::new(rp2)),
+    ];
+
+    let fb_cols = fb.cols;
+    let fb_rows = fb.rows;
+    let (fb_slice, scratch) = fb.split_parts_mut();
+    let fb_target = Arc::new(Mutex::new(fb_slice));
 
     let [rst_p0, rst_p1, rst_p2] = &mut fs.restoration.planes;
     let rst_cfgs = [&rst_p0.cfg, &rst_p1.cfg, &rst_p2.cfg];
@@ -889,40 +960,334 @@ impl TilingInfo {
       (rst_p1.units.cols, rst_p1.units.rows),
       (rst_p2.units.cols, rst_p2.units.rows),
     ];
+    let rst_targets = [
+      Arc::new(Mutex::new(rst_p0.units.units_slice_mut())),
+      Arc::new(Mutex::new(rst_p1.units.units_slice_mut())),
+      Arc::new(Mutex::new(rst_p2.units.units_slice_mut())),
+    ];
 
-    TileContextIterMut {
-      ti: *self,
-      input: &*fs.input,
-      input_hres: &*fs.input_hres,
-      input_qres: &*fs.input_qres,
-      deblock: &fs.deblock,
-      segmentation: &fs.segmentation,
-      rec_cfgs: [cfg0, cfg1, cfg2],
-      rec_rems: [rem0, rem1, rem2],
-      fb_cols: fb.cols,
-      fb_rows: fb.rows,
-      fb_rem: fb.blocks_slice_mut(),
-      me_cols_frame,
-      me_rows_frame,
-      me_rems: [
-        m0.stats_slice_mut(),
-        m1.stats_slice_mut(),
-        m2.stats_slice_mut(),
-        m3.stats_slice_mut(),
-        m4.stats_slice_mut(),
-        m5.stats_slice_mut(),
-        m6.stats_slice_mut(),
-        m7.stats_slice_mut(),
-      ],
-      rst_cfgs,
-      rst_frame_dims,
-      rst_rems: [
-        rst_p0.units.units_slice_mut(),
-        rst_p1.units.units_slice_mut(),
-        rst_p2.units.units_slice_mut(),
-      ],
-      next_row: 0,
+    struct TileMeta {
+      sbo: PlaneSuperBlockOffset,
+      width: usize,
+      height: usize,
+      rec_rects: [Rect; MAX_PLANES],
+      rec_len: [usize; MAX_PLANES],
+      tb_x: usize,
+      tb_y: usize,
+      tb_cols: usize,
+      tb_rows: usize,
+      me_x: usize,
+      me_y: usize,
+      me_cols: [usize; REF_FRAMES],
+      me_rows: [usize; REF_FRAMES],
+      rst_rects: [(usize, usize, usize, usize); MAX_PLANES],
     }
+
+    let mut metas = Vec::with_capacity(tile_count);
+    scratch.rec_cfgs.clear();
+    scratch.rec_cfgs.reserve(tile_count * MAX_PLANES);
+    let rec_vec = scratch
+      .rec
+      .insert(Box::new(Vec::<PlaneData<T>>::with_capacity(
+        tile_count * MAX_PLANES,
+      )))
+      .downcast_mut::<Vec<PlaneData<T>>>()
+      .unwrap();
+    scratch.blocks.clear();
+    scratch.me_stats.clear();
+    scratch.restoration.clear();
+
+    let me_read = me_target.read().unwrap_or_else(PoisonError::into_inner);
+    let fb_guard = fb_target.lock().unwrap_or_else(PoisonError::into_inner);
+    let rst_guards = [
+      rst_targets[0].lock().unwrap_or_else(PoisonError::into_inner),
+      rst_targets[1].lock().unwrap_or_else(PoisonError::into_inner),
+      rst_targets[2].lock().unwrap_or_else(PoisonError::into_inner),
+    ];
+    let rec_guards = [
+      rec_targets[0].lock().unwrap_or_else(PoisonError::into_inner),
+      rec_targets[1].lock().unwrap_or_else(PoisonError::into_inner),
+      rec_targets[2].lock().unwrap_or_else(PoisonError::into_inner),
+    ];
+
+    for tile_idx in 0..tile_count {
+      let tile_col = tile_idx % self.cols;
+      let tile_row = tile_idx / self.cols;
+      let sbo = PlaneSuperBlockOffset(SuperBlockOffset {
+        x: tile_col * self.tile_width_sb,
+        y: tile_row * self.tile_height_sb,
+      });
+      let x = sbo.0.x << self.sb_size_log2;
+      let y = sbo.0.y << self.sb_size_log2;
+      let width = tile_width.min(self.frame_width - x);
+      let height = tile_height.min(self.frame_height - y);
+      let sb_width = width.align_power_of_two_and_shift(self.sb_size_log2);
+      let sb_height = height.align_power_of_two_and_shift(self.sb_size_log2);
+      let sb_rounded_width = width.align_power_of_two(self.sb_size_log2);
+      let sb_rounded_height = height.align_power_of_two(self.sb_size_log2);
+      let luma_rect =
+        TileRect { x, y, width: sb_rounded_width, height: sb_rounded_height };
+
+      let mut rec_rects = [Rect::default(); MAX_PLANES];
+      let mut rec_len = [0usize; MAX_PLANES];
+      for p in 0..MAX_PLANES {
+        let fcfg = &src_rec_cfgs[p];
+        let prect = luma_rect.decimated(fcfg.xdec, fcfg.ydec);
+        let non_empty = fcfg.width != 0
+          && fcfg.height != 0
+          && prect.width != 0
+          && prect.height != 0;
+        let scratch_stride = if non_empty {
+          prect.width.align_power_of_two(7 - size_of::<T>())
+        } else {
+          0
+        };
+        let cfg = PlaneConfig {
+          stride: scratch_stride,
+          alloc_height: if non_empty { prect.height } else { 0 },
+          width: fcfg.width,
+          height: fcfg.height,
+          xdec: fcfg.xdec,
+          ydec: fcfg.ydec,
+          xpad: 0,
+          ypad: 0,
+          xorigin: 0,
+          yorigin: 0,
+        };
+        scratch.rec_cfgs.push(cfg);
+        let r: Rect = prect.into();
+        rec_rects[p] = r;
+        if scratch_stride == 0 {
+          rec_vec.push(PlaneData::new(0));
+        } else {
+          let total = scratch_stride * r.height;
+          let mut buf = PlaneData::new(total);
+          let fp = &rec_guards[p];
+          let rx = (fp.cfg.xorigin as isize + r.x) as usize;
+          let ry = (fp.cfg.yorigin as isize + r.y) as usize;
+          for row in 0..r.height {
+            let src_start = (ry + row) * fp.cfg.stride + rx;
+            let dst_start = row * scratch_stride;
+            buf[dst_start..dst_start + r.width]
+              .copy_from_slice(&fp.data[src_start..src_start + r.width]);
+          }
+          rec_len[p] = total;
+          rec_vec.push(buf);
+        }
+      }
+
+      let tb_x = tile_col * tile_width_mi;
+      let tb_y = tile_row * tile_height_mi;
+      let tb_cols = tile_width_mi.min(fb_cols - tb_x);
+      let tb_rows = tile_height_mi.min(fb_rows - tb_y);
+      for r in 0..tb_rows {
+        let start = (tb_y + r) * fb_cols + tb_x;
+        scratch.blocks.extend_from_slice(&fb_guard[start..start + tb_cols]);
+      }
+
+      let me_x = sbo.0.x << (self.sb_size_log2 - MI_SIZE_LOG2);
+      let me_y = sbo.0.y << (self.sb_size_log2 - MI_SIZE_LOG2);
+      let me_tile_cols = width >> MI_SIZE_LOG2;
+      let me_tile_rows = height >> MI_SIZE_LOG2;
+      let mut me_cols = [0usize; REF_FRAMES];
+      let mut me_rows = [0usize; REF_FRAMES];
+      for rf in 0..REF_FRAMES {
+        let fmvs = &me_read[rf];
+        let cols_avail = fmvs.cols.saturating_sub(me_x);
+        let rows_avail = fmvs.rows.saturating_sub(me_y);
+        let mc = me_tile_cols.min(cols_avail);
+        let mr = me_tile_rows.min(rows_avail);
+        me_cols[rf] = mc;
+        me_rows[rf] = mr;
+        if mc > 0 && mr > 0 {
+          let frame_slice = fmvs.stats_slice();
+          for r in 0..mr {
+            let start = (me_y + r) * fmvs.cols + me_x;
+            scratch
+              .me_stats
+              .extend_from_slice(&frame_slice[start..start + mc]);
+          }
+        }
+      }
+
+      let mut rst_rects = [(0, 0, 0, 0); MAX_PLANES];
+      for p in 0..MAX_PLANES {
+        let (rs_cols, rs_rows) = rst_frame_dims[p];
+        let rect = get_units_region_dims(
+          rst_cfgs[p],
+          rs_cols,
+          rs_rows,
+          sbo,
+          sb_width,
+          sb_height,
+        );
+        rst_rects[p] = rect;
+        let (ux, uy, ucols, urows) = rect;
+        if ucols > 0 && urows > 0 {
+          let units_slice = &rst_guards[p];
+          for r in 0..urows {
+            let start = (uy + r) * rs_cols + ux;
+            scratch
+              .restoration
+              .extend_from_slice(&units_slice[start..start + ucols]);
+          }
+        }
+      }
+
+      metas.push(TileMeta {
+        sbo,
+        width,
+        height,
+        rec_rects,
+        rec_len,
+        tb_x,
+        tb_y,
+        tb_cols,
+        tb_rows,
+        me_x,
+        me_y,
+        me_cols,
+        me_rows,
+        rst_rects,
+      });
+    }
+
+    drop(rec_guards);
+    drop(rst_guards);
+    drop(fb_guard);
+    drop(me_read);
+
+    let mut rec_cfgs_slice: &'a [PlaneConfig] = &scratch.rec_cfgs;
+    let mut rec_vec_slice: &'a mut [PlaneData<T>] = rec_vec.as_mut_slice();
+    let mut blocks_rem: &'a mut [Block] = &mut scratch.blocks;
+    let mut me_rem: &'a mut [MEStats] = &mut scratch.me_stats;
+    let mut rst_rem: &'a mut [RestorationUnit] = &mut scratch.restoration;
+
+    let mut tiles = Vec::with_capacity(tile_count);
+    for meta in metas {
+      let (cfg_head, cfg_tail) = rec_cfgs_slice.split_at(MAX_PLANES);
+      rec_cfgs_slice = cfg_tail;
+      let (pd_head, pd_tail) = rec_vec_slice.split_at_mut(MAX_PLANES);
+      rec_vec_slice = pd_tail;
+      let [pd0, pd1, pd2] = pd_head else { unreachable!() };
+      let rec_pds = [pd0, pd1, pd2];
+      let mut rec_scatter_targets: [RecPlaneTarget<'a, T>; MAX_PLANES] =
+        [None, None, None];
+      let mut rec_planes_vec = Vec::with_capacity(MAX_PLANES);
+      for (p, pd) in rec_pds.into_iter().enumerate() {
+        let cfg = &cfg_head[p];
+        let rect = meta.rec_rects[p];
+        let len = meta.rec_len[p];
+        if len == 0 {
+          rec_planes_vec.push(PlaneRegionMut::empty(cfg));
+        } else {
+          rec_scatter_targets[p] = Some((Arc::clone(&rec_targets[p]), rect));
+          rec_planes_vec.push(PlaneRegionMut::from_tile_scratch(
+            &mut pd[..len],
+            cfg,
+            rect,
+          ));
+        }
+      }
+      let [p0, p1, p2] =
+        rec_planes_vec.try_into().expect("MAX_PLANES elements");
+      let rec_tile = TileMut { planes: [p0, p1, p2] };
+
+      let tb_len = meta.tb_cols * meta.tb_rows;
+      let (tb_head, tb_tail) = blocks_rem.split_at_mut(tb_len);
+      blocks_rem = tb_tail;
+      let tb = TileBlocksMut::from_slice_with_scatter(
+        tb_head,
+        meta.tb_x,
+        meta.tb_y,
+        meta.tb_cols,
+        meta.tb_rows,
+        meta.tb_cols,
+        fb_cols,
+        fb_rows,
+        Some(Box::new(TileBlocksScatter {
+          target: Arc::clone(&fb_target),
+          x: meta.tb_x,
+          y: meta.tb_y,
+          cols: meta.tb_cols,
+          rows: meta.tb_rows,
+          dst_stride: fb_cols,
+        })),
+      );
+
+      let mut me_stats = Vec::with_capacity(REF_FRAMES);
+      for rf in 0..REF_FRAMES {
+        let mc = meta.me_cols[rf];
+        let mr = meta.me_rows[rf];
+        let (me_head, me_tail) = me_rem.split_at_mut(mc * mr);
+        me_rem = me_tail;
+        me_stats.push(TileMEStatsMut::from_slice_with_scatter(
+          me_head,
+          meta.me_x,
+          meta.me_y,
+          mc,
+          mr,
+          mc,
+          Some(Box::new(TileMEStatsScatter {
+            target: me_target,
+            rf,
+            x: meta.me_x,
+            y: meta.me_y,
+            cols: mc,
+            rows: mr,
+          })),
+        ));
+      }
+
+      let mut rst_planes_vec = Vec::with_capacity(MAX_PLANES);
+      for p in 0..MAX_PLANES {
+        let (ux, uy, ucols, urows) = meta.rst_rects[p];
+        let (rs_cols, _) = rst_frame_dims[p];
+        let (ru_head, ru_tail) = rst_rem.split_at_mut(ucols * urows);
+        rst_rem = ru_tail;
+        let units = TileRestorationUnitsMut::from_slice_with_scatter(
+          ru_head,
+          ux,
+          uy,
+          ucols,
+          urows,
+          ucols,
+          Some(Box::new(TileRestorationScatter {
+            target: Arc::clone(&rst_targets[p]),
+            x: ux,
+            y: uy,
+            cols: ucols,
+            rows: urows,
+            dst_stride: rs_cols,
+          })),
+        );
+        rst_planes_vec
+          .push(TileRestorationPlaneMut::from_plane_units(rst_cfgs[p], units));
+      }
+      let [rp0, rp1, rp2] =
+        rst_planes_vec.try_into().expect("MAX_PLANES elements");
+      let restoration = TileRestorationStateMut { planes: [rp0, rp1, rp2] };
+
+      let mut ts = TileStateMut::from_parts(
+        input,
+        input_hres,
+        input_qres,
+        deblock,
+        segmentation,
+        meta.sbo,
+        self.sb_size_log2,
+        meta.width,
+        meta.height,
+        rec_tile,
+        restoration,
+        me_stats,
+      );
+      ts.rec_scatter =
+        Some(Box::new(TileRecScatter { targets: rec_scatter_targets }));
+      tiles.push(TileContextMut { ts, tb });
+    }
+
+    TileContextIterMut { inner: TileIterInner::Multi(tiles.into_iter()) }
   }
 }
 
@@ -989,8 +1354,17 @@ pub struct TileContextMut<'a, T: Pixel> {
   pub tb: TileBlocksMut<'a>,
 }
 
-/// Sequential iterator over disjoint single-column tiled views.
+/// Sequential iterator over disjoint mutable tiled views.
 pub struct TileContextIterMut<'a, T: Pixel> {
+  inner: TileIterInner<'a, T>,
+}
+
+enum TileIterInner<'a, T: Pixel> {
+  SingleCol(Box<TileIterSingleCol<'a, T>>),
+  Multi(std::vec::IntoIter<TileContextMut<'a, T>>),
+}
+
+struct TileIterSingleCol<'a, T: Pixel> {
   ti: TilingInfo,
   input: &'a Frame<T>,
   input_hres: &'a Plane<T>,
@@ -1011,7 +1385,7 @@ pub struct TileContextIterMut<'a, T: Pixel> {
   next_row: usize,
 }
 
-impl<'a, T: Pixel> Iterator for TileContextIterMut<'a, T> {
+impl<'a, T: Pixel> Iterator for TileIterSingleCol<'a, T> {
   type Item = TileContextMut<'a, T>;
 
   fn next(&mut self) -> Option<Self::Item> {
@@ -1160,6 +1534,26 @@ impl<'a, T: Pixel> Iterator for TileContextIterMut<'a, T> {
   fn size_hint(&self) -> (usize, Option<usize>) {
     let remaining = self.ti.rows.saturating_sub(self.next_row);
     (remaining, Some(remaining))
+  }
+}
+
+impl<'a, T: Pixel> Iterator for TileContextIterMut<'a, T> {
+  type Item = TileContextMut<'a, T>;
+
+  #[inline]
+  fn next(&mut self) -> Option<Self::Item> {
+    match &mut self.inner {
+      TileIterInner::SingleCol(it) => it.next(),
+      TileIterInner::Multi(it) => it.next(),
+    }
+  }
+
+  #[inline]
+  fn size_hint(&self) -> (usize, Option<usize>) {
+    match &self.inner {
+      TileIterInner::SingleCol(it) => it.size_hint(),
+      TileIterInner::Multi(it) => it.size_hint(),
+    }
   }
 }
 
@@ -1751,6 +2145,88 @@ pub mod test {
     assert_eq!(iter.len(), 2);
     let contexts: Vec<_> = iter.collect();
     assert_eq!(contexts.len(), 2);
+  }
+
+  #[test]
+  fn tile_iter_mut_multi_col_and_shared_me_stats() {
+    let (fi, mut fs, mut fb, frame_rate) = setup(160, 144);
+
+    // 4x4 tiles requested -> 3x3 tiles (`cols > 1`), with an extra Arc clone
+    // keeping `fs.frame_me_stats` shared across multiple owners.
+    let shared_me_ref = Arc::clone(&fs.frame_me_stats);
+    let ti = TilingInfo::from_target_tiles(
+      fi.sb_size_log2(),
+      fi.width,
+      fi.height,
+      frame_rate,
+      2,
+      2,
+      false,
+    );
+    assert_eq!(ti.cols, 3);
+    assert_eq!(ti.rows, 3);
+
+    {
+      let iter = ti.tile_iter_mut(&mut fs, &mut fb);
+      assert_eq!(iter.len(), 9);
+      let mut ctxs: Vec<_> = iter.collect();
+
+      // Mutate `tb` across non-adjacent tiles.
+      ctxs[0].tb[3][4].n4_w = 42;
+      ctxs[0].tb[5][8].segmentation_idx = 14;
+      ctxs[5].tb[1][0].n4_h = 11;
+      ctxs[5].tb[5][7].cdef_index = 3;
+      ctxs[7].tb[2][3].mode = PredictionMode::PAETH_PRED;
+      ctxs[7].tb[1][1].n4_w = 8;
+
+      // Mutate `me_stats` and `rec` on tile 0 and tile 4.
+      ctxs[0].ts.me_stats[0][5][8].mv = MotionVector { col: 42, row: 38 };
+      ctxs[4].ts.me_stats[2][2][3].mv = MotionVector { col: 2, row: 14 };
+      ctxs[4].ts.rec.planes[0][1][2] = 777;
+    }
+
+    assert_eq!(42, fb[3][4].n4_w);
+    assert_eq!(14, fb[5][8].segmentation_idx);
+    assert_eq!(11, fb[17][32].n4_h);
+    assert_eq!(3, fb[21][39].cdef_index);
+    assert_eq!(PredictionMode::PAETH_PRED, fb[34][19].mode);
+    assert_eq!(8, fb[33][17].n4_w);
+
+    // Check shared `Arc` owner sees the scattered ME stats updates.
+    let me_guard = shared_me_ref.read().unwrap();
+    assert_eq!(MotionVector { col: 42, row: 38 }, me_guard[0][5][8].mv);
+    let mix = (64 >> MI_SIZE_LOG2) + 3;
+    let miy = (64 >> MI_SIZE_LOG2) + 2;
+    assert_eq!(MotionVector { col: 2, row: 14 }, me_guard[2][miy][mix].mv);
+
+    let rec_y = &fs.rec.planes[0];
+    let rx = rec_y.cfg.xorigin + 64 + 2;
+    let ry = rec_y.cfg.yorigin + 64 + 1;
+    assert_eq!(777, rec_y.data[ry * rec_y.cfg.stride + rx]);
+  }
+
+  #[test]
+  fn tile_iter_mut_single_col_shared_me_stats() {
+    let (fi, mut fs, mut fb, frame_rate) = setup(160, 144);
+    let shared_me_ref = Arc::clone(&fs.frame_me_stats);
+    let ti = TilingInfo::from_target_tiles(
+      fi.sb_size_log2(),
+      fi.width,
+      fi.height,
+      frame_rate,
+      0,
+      1,
+      false,
+    );
+    assert_eq!(ti.cols, 1);
+    assert_eq!(ti.rows, 2);
+    {
+      let mut ctxs: Vec<_> = ti.tile_iter_mut(&mut fs, &mut fb).collect();
+      ctxs[1].ts.me_stats[0][1][2].mv = MotionVector { col: -5, row: 9 };
+    }
+    let me_guard = shared_me_ref.read().unwrap();
+    let miy = (128 >> MI_SIZE_LOG2) + 1;
+    assert_eq!(MotionVector { col: -5, row: 9 }, me_guard[0][miy][2].mv);
   }
 
   #[test]

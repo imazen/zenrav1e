@@ -5360,7 +5360,18 @@ fn encode_tile_group<T: Pixel>(
 
   let mut tile_me_refs = [false; REF_FRAMES];
   if fi.frame_type.has_inter() {
+    let mut ref_slot_mask = 0u32;
     for &rf in inter_cfg.allowed_ref_frames() {
+      // `inter_frame_rdo_mode_decision` skips `LAST3_FRAME` and deduplicates
+      // by frame buffer slot (`fi.ref_frames[...]`).
+      if rf == LAST3_FRAME {
+        continue;
+      }
+      let slot_flag = 1u32 << fi.ref_frames[rf.to_index()];
+      if ref_slot_mask & slot_flag != 0 {
+        continue;
+      }
+      ref_slot_mask |= slot_flag;
       tile_me_refs[rf.to_index()] = true;
     }
   }

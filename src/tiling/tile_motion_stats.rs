@@ -10,6 +10,7 @@
 use crate::me::*;
 
 use std::ops::{Index, IndexMut};
+use std::sync::PoisonError;
 
 /// Tiled view of `FrameMEStats`
 #[derive(Debug)]
@@ -25,6 +26,16 @@ pub struct TileMEStats<'a> {
   stride: usize,
 }
 
+#[derive(Debug)]
+pub(crate) struct TileMEStatsScatter<'a> {
+  pub(crate) target: &'a RefMEStats,
+  pub(crate) rf: usize,
+  pub(crate) x: usize,
+  pub(crate) y: usize,
+  pub(crate) cols: usize,
+  pub(crate) rows: usize,
+}
+
 /// Mutable tiled view of `FrameMEStats`
 #[derive(Debug)]
 pub struct TileMEStatsMut<'a> {
@@ -37,6 +48,57 @@ pub struct TileMEStatsMut<'a> {
   rows: usize,
   /// number of cols in the underlying `FrameMEStats`
   stride: usize,
+  scatter: Option<Box<TileMEStatsScatter<'a>>>,
+}
+
+impl<'a> TileMEStats<'a> {
+  #[inline(always)]
+  const fn from_parts(
+    data: &'a [MEStats], x: usize, y: usize, cols: usize, rows: usize,
+    stride: usize,
+  ) -> Self {
+    Self { data, x, y, cols, rows, stride }
+  }
+}
+
+impl<'a> TileMEStatsMut<'a> {
+  #[inline(always)]
+  const fn from_parts(
+    data: &'a mut [MEStats], x: usize, y: usize, cols: usize, rows: usize,
+    stride: usize,
+  ) -> Self {
+    Self { data, x, y, cols, rows, stride, scatter: None }
+  }
+
+  #[inline(always)]
+  pub(crate) fn from_slice_with_scatter(
+    data: &'a mut [MEStats], x: usize, y: usize, cols: usize, rows: usize,
+    stride: usize, scatter: Option<Box<TileMEStatsScatter<'a>>>,
+  ) -> Self {
+    let mut tm = Self::from_slice(data, x, y, cols, rows, stride);
+    if cols > 0 && rows > 0 {
+      tm.scatter = scatter;
+    }
+    tm
+  }
+}
+
+impl Drop for TileMEStatsMut<'_> {
+  fn drop(&mut self) {
+    if let Some(scatter) = self.scatter.take() {
+      let mut guard =
+        scatter.target.write().unwrap_or_else(PoisonError::into_inner);
+      let fmvs = &mut guard[scatter.rf];
+      let dst_stride = fmvs.cols;
+      let dst = fmvs.stats_slice_mut();
+      for row in 0..scatter.rows {
+        let src_start = row * self.stride;
+        let dst_start = (scatter.y + row) * dst_stride + scatter.x;
+        dst[dst_start..dst_start + scatter.cols]
+          .copy_from_slice(&self.data[src_start..src_start + scatter.cols]);
+      }
+    }
+  }
 }
 
 // common impl for TileMotionVectors and TileMotionVectorsMut
@@ -68,14 +130,14 @@ macro_rules! tile_me_stats_common {
           let span = (rows - 1) * stride + cols;
           & $($opt_mut)? frame_mvs.$slice_fn()[start..start + span]
         };
-        Self {
+        Self::from_parts(
           data,
           x,
           y,
           cols,
           rows,
           stride,
-        }
+        )
       }
 
       #[inline(always)]
@@ -93,14 +155,14 @@ macro_rules! tile_me_stats_common {
           let span = (rows - 1) * stride + cols;
           & $($opt_mut)? data[..span]
         };
-        Self {
+        Self::from_parts(
           data,
           x,
           y,
           cols,
           rows,
           stride,
-        }
+        )
       }
 
       #[inline(always)]

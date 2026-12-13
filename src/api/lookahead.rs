@@ -278,8 +278,14 @@ pub(crate) fn estimate_inter_costs<T: Pixel>(
 pub(crate) fn compute_motion_vectors<T: Pixel>(
   fi: &mut FrameInvariants<T>, fs: &mut FrameState<T>, inter_cfg: &InterConfig,
 ) {
+  let mut tested_frames_flags = 0u32;
   let mut active_refs = [false; crate::partition::REF_FRAMES];
   for &rf in inter_cfg.allowed_ref_frames() {
+    let frame_flag = 1u32 << fi.ref_frames[rf.to_index()];
+    if tested_frames_flags & frame_flag != 0 {
+      continue;
+    }
+    tested_frames_flags |= frame_flag;
     active_refs[rf.to_index()] = true;
   }
   fi.sequence.tiling.for_each_motion_tile_mut(fs, active_refs, |ts| {
