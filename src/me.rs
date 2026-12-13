@@ -25,7 +25,6 @@ use crate::util::{Pixel, clamp};
 
 use arrayvec::*;
 use std::ops::{Index, IndexMut};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 #[derive(Debug, Copy, Clone, Default)]
@@ -35,11 +34,23 @@ pub struct MEStats {
   pub normalized_sad: u32,
 }
 
-static NEXT_ME_GEN: AtomicU64 = AtomicU64::new(1);
-
+#[cfg(target_has_atomic = "64")]
 #[inline]
 fn next_me_generation() -> u64 {
+  use std::sync::atomic::{AtomicU64, Ordering};
+  static NEXT_ME_GEN: AtomicU64 = AtomicU64::new(1);
   NEXT_ME_GEN.fetch_add(1, Ordering::Relaxed)
+}
+
+#[cfg(not(target_has_atomic = "64"))]
+#[inline]
+fn next_me_generation() -> u64 {
+  use std::sync::{Mutex, PoisonError};
+  static NEXT_ME_GEN: Mutex<u64> = Mutex::new(1);
+  let mut guard = NEXT_ME_GEN.lock().unwrap_or_else(PoisonError::into_inner);
+  let id = *guard;
+  *guard = id.wrapping_add(1);
+  id
 }
 
 #[derive(Debug)]
