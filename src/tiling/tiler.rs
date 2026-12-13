@@ -1341,15 +1341,14 @@ impl<'a, T: Pixel> Iterator for TileIterMulti<'a, T> {
           std::mem::take(&mut self.me_rem).split_at_mut(mc * mr);
         self.me_rem = me_tail;
         let fmvs = &me_read[rf];
-        let frame_slice = fmvs.stats_slice();
-        let snap_ptr = frame_slice.as_ptr() as usize;
-        let snap_len = frame_slice.len();
+        let snap_gen = fmvs.generation();
         let snap_cols = fmvs.cols;
         let snap_rows = fmvs.rows;
         if mc > 0 && mr > 0 {
           let copy_cols = mc.min(snap_cols.saturating_sub(meta.me_x));
           let copy_rows = mr.min(snap_rows.saturating_sub(meta.me_y));
           if copy_cols > 0 && copy_rows > 0 {
+            let frame_slice = fmvs.stats_slice();
             for r in 0..copy_rows {
               let src_start = (meta.me_y + r) * snap_cols + meta.me_x;
               let dst_start = r * mc;
@@ -1374,8 +1373,7 @@ impl<'a, T: Pixel> Iterator for TileIterMulti<'a, T> {
             y: meta.me_y,
             cols: mc,
             rows: mr,
-            snap_ptr,
-            snap_len,
+            snap_gen,
             snap_cols,
             snap_rows,
             initial,
@@ -2502,6 +2500,67 @@ pub mod test {
     }
     let tc1 = iter.next().unwrap();
     drop(tc1);
+    drop(iter);
+
+    // 3. Same-size twice-replaced grid (potential ABA allocator reuse) must
+    //    have a new generation and never be overwritten by stale tile edits.
+    {
+      let (orig_cols, orig_rows) = {
+        let g = shared_me.read().unwrap();
+        (g[0].cols, g[0].rows)
+      };
+      let mut iter = ti.tile_iter_mut(&mut fs, &mut fb);
+      let mut tc0 = iter.next().unwrap();
+      tc0.ts.me_stats[0][0][0].mv = MotionVector { col: -13, row: -14 };
+      {
+        let mut g = shared_me.write().unwrap();
+        g[0] = crate::me::FrameMEStats::new(orig_cols, orig_rows);
+      }
+      {
+        let mut g = shared_me.write().unwrap();
+        let mut second = crate::me::FrameMEStats::new(orig_cols, orig_rows);
+        second[0][0].mv = MotionVector { col: 51, row: 52 };
+        g[0] = second;
+      }
+      drop(tc0);
+      let g = shared_me.read().unwrap();
+      assert_eq!(g[0][0][0].mv, MotionVector { col: 51, row: 52 });
+    }
+  }
+
+  #[test]
+  fn tile_iter_mut_poisoned_me_rwlock_recovers_edits() {
+    let (fi, mut fs, mut fb, rate) = setup(192, 144);
+    let ti = TilingInfo::from_target_tiles(
+      fi.sb_size_log2(),
+      fi.width,
+      fi.height,
+      rate,
+      1,
+      0,
+      false,
+    );
+    let shared_me = Arc::clone(&fs.frame_me_stats);
+
+    // Poison `shared_me` via a panicked write guard on a helper thread.
+    let to_poison = Arc::clone(&shared_me);
+    let _ = std::thread::spawn(move || {
+      let _g = to_poison.write().unwrap();
+      panic!("intentional test poison");
+    })
+    .join();
+    assert!(shared_me.is_poisoned());
+
+    {
+      let mut iter = ti.tile_iter_mut(&mut fs, &mut fb);
+      let mut tc0 = iter.next().unwrap();
+      tc0.ts.me_stats[0][1][2].mv = MotionVector { col: 61, row: -62 };
+      drop(tc0);
+    }
+
+    let g =
+      shared_me.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(g[0][1][2].mv, MotionVector { col: 61, row: -62 });
   }
 
   #[test]

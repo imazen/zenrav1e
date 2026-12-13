@@ -10,7 +10,7 @@
 use crate::me::*;
 
 use std::ops::{Index, IndexMut};
-use std::sync::PoisonError;
+use std::sync::TryLockError;
 
 /// Tiled view of `FrameMEStats`
 #[derive(Debug)]
@@ -34,8 +34,7 @@ pub(crate) struct TileMEStatsScatter<'a> {
   pub(crate) y: usize,
   pub(crate) cols: usize,
   pub(crate) rows: usize,
-  pub(crate) snap_ptr: usize,
-  pub(crate) snap_len: usize,
+  pub(crate) snap_gen: u64,
   pub(crate) snap_cols: usize,
   pub(crate) snap_rows: usize,
   pub(crate) initial: Vec<MEStats>,
@@ -88,6 +87,30 @@ impl<'a> TileMEStatsMut<'a> {
   }
 }
 
+fn try_write_with_backoff(
+  target: &RefMEStats,
+) -> Option<WriteGuardMEStats<'_>> {
+  let mut sleep_us = 0u32;
+  for step in 0..164u32 {
+    match target.try_write() {
+      Ok(g) => return Some(g),
+      Err(TryLockError::Poisoned(p)) => return Some(p.into_inner()),
+      Err(TryLockError::WouldBlock) => {
+        if step < 64 {
+          std::thread::yield_now();
+        } else {
+          sleep_us += 100;
+          std::thread::sleep(std::time::Duration::from_micros(100));
+          if sleep_us >= 10_000 {
+            break;
+          }
+        }
+      }
+    }
+  }
+  None
+}
+
 impl Drop for TileMEStatsMut<'_> {
   fn drop(&mut self) {
     if let Some(scatter) = self.scatter.take() {
@@ -110,23 +133,11 @@ impl Drop for TileMEStatsMut<'_> {
       if !any_changed {
         return;
       }
-      let mut guard_opt = scatter.target.try_write().ok();
-      if guard_opt.is_none() {
-        for _ in 0..64 {
-          std::thread::yield_now();
-          if let Ok(g) = scatter.target.try_write() {
-            guard_opt = Some(g);
-            break;
-          }
-        }
-      }
-      let Some(mut guard) = guard_opt else {
+      let Some(mut guard) = try_write_with_backoff(scatter.target) else {
         return;
       };
       let fmvs = &mut guard[scatter.rf];
-      let cur_slice = fmvs.stats_slice();
-      if cur_slice.as_ptr() as usize != scatter.snap_ptr
-        || cur_slice.len() != scatter.snap_len
+      if fmvs.generation() != scatter.snap_gen
         || fmvs.cols != scatter.snap_cols
         || fmvs.rows != scatter.snap_rows
       {

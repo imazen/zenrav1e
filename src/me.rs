@@ -25,6 +25,7 @@ use crate::util::{Pixel, clamp};
 
 use arrayvec::*;
 use std::ops::{Index, IndexMut};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 #[derive(Debug, Copy, Clone, Default)]
@@ -34,11 +35,30 @@ pub struct MEStats {
   pub normalized_sad: u32,
 }
 
-#[derive(Debug, Clone)]
+static NEXT_ME_GEN: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+fn next_me_generation() -> u64 {
+  NEXT_ME_GEN.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Debug)]
 pub struct FrameMEStats {
   stats: Box<[MEStats]>,
   pub cols: usize,
   pub rows: usize,
+  generation: u64,
+}
+
+impl Clone for FrameMEStats {
+  fn clone(&self) -> Self {
+    Self {
+      stats: self.stats.clone(),
+      cols: self.cols,
+      rows: self.rows,
+      generation: next_me_generation(),
+    }
+  }
 }
 
 /// cbindgen:ignore
@@ -66,12 +86,18 @@ impl FrameMEStats {
     &mut self.stats
   }
 
+  #[inline(always)]
+  pub(crate) const fn generation(&self) -> u64 {
+    self.generation
+  }
+
   pub fn new(cols: usize, rows: usize) -> Self {
     Self {
       // dynamic allocation: once per frame
       stats: vec![MEStats::default(); cols * rows].into_boxed_slice(),
       cols,
       rows,
+      generation: next_me_generation(),
     }
   }
   pub fn new_arc_array(cols: usize, rows: usize) -> RefMEStats {
