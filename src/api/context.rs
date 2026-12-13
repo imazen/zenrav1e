@@ -467,9 +467,7 @@ impl<T: Pixel> Context<T> {
   /// or [`Self::share_pulse`] replaces the control installed here, and vice
   /// versa: the most recently installed control is the active one.
   pub fn set_stop(&mut self, stop: std::sync::Arc<dyn enough::Stop>) {
-    self.inner.stop = how_far::SharedPulse::new(how_far::StopOnly::new(stop));
-    self.inner.progress =
-      std::sync::Arc::new(crate::encoder::EncodeProgress::default());
+    self.set_pulse(how_far::SharedPulse::new(how_far::StopOnly::new(stop)));
   }
 
   /// Install an owned cooperative cancellation/progress pulse.
@@ -481,26 +479,38 @@ impl<T: Pixel> Context<T> {
   /// actual encode pass, including rate-control trial encodes, rather than
   /// splitting the caller's phase once per frame. Use
   /// [`how_far::SharedPulse::default`] to clear the control. This replaces
-  /// any token installed with [`Self::set_stop`]. Installing a control starts
-  /// a fresh encoder-side denominator; a reused pulse's already completed
+  /// any token installed with [`Self::set_stop`].
+  ///
+  /// Installing a different pulse starts a fresh encoder-side denominator;
+  /// reinstalling a clone of the same [`how_far::SharedPulse`] preserves the
+  /// cumulative denominator across frames. A reused pulse's already completed
   /// count is inherently cumulative, so use a fresh leaf for a new operation
   /// whose fraction must start at zero.
   pub fn set_pulse(&mut self, pulse: how_far::SharedPulse) {
+    let same_pulse =
+      core::ptr::eq(self.inner.stop.as_pulse(), pulse.as_pulse());
     self.inner.stop = pulse;
-    self.inner.progress =
-      std::sync::Arc::new(crate::encoder::EncodeProgress::default());
+    if !same_pulse {
+      self.inner.progress =
+        std::sync::Arc::new(crate::encoder::EncodeProgress::default());
+    }
   }
 
   /// Share a borrowed pulse for use as this context's cancellation/progress
   /// control.
   ///
+  /// Each successful call constructs a fresh owned view, so repeated calls
+  /// start a fresh encoder-side denominator; clone and pass the
+  /// [`how_far::SharedPulse`] to [`Self::set_pulse`] to preserve it.
+  ///
   /// # Errors
   /// Returns [`how_far::PlanError::NotShareable`] when `pulse` is a scoped or
-  /// otherwise borrowed implementation that cannot provide an owned view.
+  /// otherwise borrowed implementation that cannot provide an owned view,
+  /// leaving any previously installed control unchanged.
   pub fn share_pulse(
     &mut self, pulse: &dyn how_far::Pulse,
   ) -> Result<(), how_far::PlanError> {
-    self.inner.stop = pulse.share()?;
+    self.set_pulse(pulse.share()?);
     Ok(())
   }
 }

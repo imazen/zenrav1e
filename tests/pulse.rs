@@ -1,10 +1,13 @@
 #![cfg(feature = "stop")]
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use enough::AsStopReason;
 use how_far_along::{Outcome, Phase, PulseTree, Total, Unstoppable};
 use zenrav1e::prelude::*;
+use zenrav1e::{PlanError, SharedPulse, StopReason};
 
 fn deterministic_frame(
   ctx: &Context<u8>, width: usize, height: usize,
@@ -342,4 +345,365 @@ fn pulse_progress_survives_rate_control_trials_on_every_output_frame() {
     "every trial and output encode must report all of its reserved units"
   );
   assert_eq!(snapshot.fraction(), Some(1.0));
+}
+
+fn low_latency_video_config(
+  width: usize, height: usize, bottomup: bool,
+) -> EncoderConfig {
+  let mut config = video_config(width, height, bottomup);
+  config.speed_settings.rdo_lookahead_frames = 1;
+  config.speed_settings.scene_detection_mode = SceneDetectionSpeed::None;
+  config
+}
+
+fn send_indexed_frame(
+  ctx: &mut Context<u8>, width: usize, height: usize, frame_index: usize,
+) {
+  let mut frame = deterministic_frame(ctx, width, height);
+  if frame_index != 0 {
+    frame.planes[0]
+      .mut_slice(Default::default())
+      .rows_iter_mut()
+      .next()
+      .unwrap()[0] = (frame_index * 37) as u8;
+  }
+  ctx.send_frame(frame).unwrap();
+}
+
+fn drain_available_packets(ctx: &mut Context<u8>) -> Vec<Packet<u8>> {
+  let mut packets = Vec::new();
+  loop {
+    match ctx.receive_packet() {
+      Ok(packet) => packets.push(packet),
+      Err(EncoderStatus::Encoded) => continue,
+      Err(EncoderStatus::NeedMoreData) | Err(EncoderStatus::LimitReached) => {
+        return packets;
+      }
+      Err(err) => panic!("unexpected encode status: {err:?}"),
+    }
+  }
+}
+
+#[test]
+fn share_pulse_reports_progress_and_completes() {
+  let tree =
+    PulseTree::new(Phase::new("share_encode", Total::Unknown), Unstoppable);
+  let observer = tree.observer();
+  let mut ctx: Context<u8> = Config::new()
+    .with_encoder_config(noise_config(64, 64, true))
+    .with_threads(1)
+    .new_context()
+    .unwrap();
+  ctx.share_pulse(&tree).unwrap();
+
+  let frame = deterministic_frame(&ctx, 64, 64);
+  ctx.send_frame(frame).unwrap();
+  ctx.flush();
+  let packet = loop {
+    match ctx.receive_packet() {
+      Ok(packet) => break packet.data,
+      Err(EncoderStatus::Encoded) => continue,
+      Err(err) => panic!("unexpected encode status: {err:?}"),
+    }
+  };
+  assert_eq!(packet, unhex(BASELINE_HEX));
+  tree.finish(Outcome::Succeeded).unwrap();
+
+  let snapshot = observer.snapshot();
+  assert_eq!(snapshot.total, Total::Estimated(2));
+  assert_eq!(snapshot.completed, 2);
+  assert_eq!(snapshot.fraction(), Some(1.0));
+}
+
+#[test]
+fn share_pulse_not_shareable_preserves_existing_control() {
+  let (stop, state) = FireAtPoll::new(1);
+  let tree =
+    PulseTree::new(Phase::new("preserved_pulse", Total::Unknown), stop);
+  let shared = how_far_along::Pulse::share(&tree).unwrap();
+
+  let mut ctx: Context<u8> = Config::new()
+    .with_encoder_config(noise_config(64, 64, true))
+    .with_threads(1)
+    .new_context()
+    .unwrap();
+  ctx.set_pulse(shared);
+
+  let borrowed = how_far::StopOnly::borrowed(&Unstoppable);
+  assert_eq!(ctx.share_pulse(&borrowed), Err(PlanError::NotShareable));
+
+  let frame = deterministic_frame(&ctx, 64, 64);
+  ctx.send_frame(frame).unwrap();
+  ctx.flush();
+  let result = loop {
+    match ctx.receive_packet() {
+      Ok(packet) => break Ok(packet.data),
+      Err(EncoderStatus::Encoded) => continue,
+      Err(err) => break Err(err),
+    }
+  };
+  assert_eq!(result, Err(EncoderStatus::Cancelled));
+  assert!(state.polls.load(Ordering::Acquire) >= 1);
+  tree.finish(Outcome::Cancelled).unwrap();
+}
+
+#[test]
+fn reinstalling_same_shared_pulse_preserves_cumulative_progress() {
+  let tree = PulseTree::new(
+    Phase::new("reinstall_same_pulse", Total::Unknown),
+    Unstoppable,
+  );
+  let observer = tree.observer();
+  let shared = how_far_along::Pulse::share(&tree).unwrap();
+
+  let mut ctx: Context<u8> = Config::new()
+    .with_encoder_config(low_latency_video_config(64, 64, true))
+    .with_threads(1)
+    .new_context()
+    .unwrap();
+  ctx.set_pulse(shared.clone());
+
+  let mut sent = 0usize;
+  let mut emitted = 0usize;
+  while emitted == 0 {
+    send_indexed_frame(&mut ctx, 64, 64, sent);
+    sent += 1;
+    emitted += drain_available_packets(&mut ctx).len();
+    assert!(sent < 16, "encoder must emit a packet during streaming");
+  }
+  let after_first = observer.snapshot();
+  assert_eq!(after_first.total, Total::Estimated(2 * emitted as u64));
+  assert_eq!(after_first.completed, 2 * emitted as u64);
+
+  // Reinstalling a clone of the same SharedPulse must keep cumulative
+  // planning rather than resetting the encoder-side denominator so later
+  // frames do not overwrite the leaf total back down.
+  ctx.set_pulse(shared);
+  send_indexed_frame(&mut ctx, 64, 64, sent);
+  sent += 1;
+  ctx.flush();
+  emitted += drain_available_packets(&mut ctx).len();
+  assert_eq!(emitted, sent);
+
+  tree.finish(Outcome::Succeeded).unwrap();
+  let final_snapshot = observer.snapshot();
+  assert_eq!(final_snapshot.total, Total::Estimated(2 * sent as u64));
+  assert_eq!(final_snapshot.completed, 2 * sent as u64);
+  assert_eq!(final_snapshot.fraction(), Some(1.0));
+}
+
+#[test]
+fn share_pulse_and_set_pulse_replacement_reset_denominator_across_encodes() {
+  let first_tree =
+    PulseTree::new(Phase::new("first_pulse", Total::Unknown), Unstoppable);
+  let first_observer = first_tree.observer();
+  let second_tree =
+    PulseTree::new(Phase::new("second_pulse", Total::Unknown), Unstoppable);
+  let second_observer = second_tree.observer();
+
+  let mut ctx: Context<u8> = Config::new()
+    .with_encoder_config(low_latency_video_config(64, 64, true))
+    .with_threads(1)
+    .new_context()
+    .unwrap();
+  ctx.share_pulse(&first_tree).unwrap();
+
+  let mut sent = 0usize;
+  let mut emitted = 0usize;
+  while emitted == 0 {
+    send_indexed_frame(&mut ctx, 64, 64, sent);
+    sent += 1;
+    emitted += drain_available_packets(&mut ctx).len();
+    assert!(sent < 16, "encoder must emit a packet during streaming");
+  }
+
+  // Replacing via share_pulse must reset EncodeProgress just like set_pulse so
+  // the new leaf's estimated total starts at its own units rather than
+  // carrying forward `first_tree`'s planned total.
+  ctx.share_pulse(&second_tree).unwrap();
+  send_indexed_frame(&mut ctx, 64, 64, sent);
+  sent += 1;
+  ctx.flush();
+  emitted += drain_available_packets(&mut ctx).len();
+  assert_eq!(emitted, sent);
+
+  first_tree.finish(Outcome::Succeeded).unwrap();
+  second_tree.finish(Outcome::Succeeded).unwrap();
+
+  let first_snapshot = first_observer.snapshot();
+  let Total::Estimated(first_total) = first_snapshot.total else {
+    panic!("first leaf must retain an estimated total: {first_snapshot:?}");
+  };
+  assert!(first_total >= 2);
+  assert_eq!(first_snapshot.completed, first_total);
+
+  let second_snapshot = second_observer.snapshot();
+  let Total::Estimated(second_total) = second_snapshot.total else {
+    panic!("second leaf must retain an estimated total: {second_snapshot:?}");
+  };
+  assert!(second_total >= 2);
+  assert_eq!(second_snapshot.completed, second_total);
+  assert_eq!(second_snapshot.fraction(), Some(1.0));
+  assert_eq!(first_total + second_total, 2 * sent as u64);
+}
+
+#[test]
+fn shared_pulse_default_clears_control_and_is_bitexact() {
+  let (stop, state) = FireAtPoll::new(1);
+  let tree = PulseTree::new(Phase::new("to_clear", Total::Unknown), stop);
+  let observer = tree.observer();
+  let shared = how_far_along::Pulse::share(&tree).unwrap();
+
+  let mut ctx: Context<u8> = Config::new()
+    .with_encoder_config(noise_config(64, 64, true))
+    .with_threads(1)
+    .new_context()
+    .unwrap();
+  ctx.set_pulse(shared);
+  ctx.set_pulse(SharedPulse::default());
+
+  let frame = deterministic_frame(&ctx, 64, 64);
+  ctx.send_frame(frame).unwrap();
+  ctx.flush();
+  let packet = loop {
+    match ctx.receive_packet() {
+      Ok(packet) => break packet.data,
+      Err(EncoderStatus::Encoded) => continue,
+      Err(err) => panic!("cleared pulse must not cancel: {err:?}"),
+    }
+  };
+  assert_eq!(packet, unhex(BASELINE_HEX));
+  assert_eq!(state.polls.load(Ordering::Acquire), 0);
+  assert_eq!(observer.snapshot().completed, 0);
+  tree.finish(Outcome::Succeeded).unwrap();
+}
+
+#[test]
+fn set_stop_and_set_pulse_replace_each_other() {
+  // set_stop followed by set_pulse replaces the stop token.
+  let (stop, stop_state) = FireAtPoll::new(1);
+  let tree = PulseTree::new(
+    Phase::new("pulse_after_stop", Total::Unknown),
+    Unstoppable,
+  );
+  let observer = tree.observer();
+  let shared = how_far_along::Pulse::share(&tree).unwrap();
+
+  let mut ctx: Context<u8> = Config::new()
+    .with_encoder_config(noise_config(64, 64, true))
+    .with_threads(1)
+    .new_context()
+    .unwrap();
+  ctx.set_stop(Arc::new(stop));
+  ctx.set_pulse(shared);
+
+  let frame = deterministic_frame(&ctx, 64, 64);
+  ctx.send_frame(frame).unwrap();
+  ctx.flush();
+  let packet = loop {
+    match ctx.receive_packet() {
+      Ok(packet) => break packet.data,
+      Err(EncoderStatus::Encoded) => continue,
+      Err(err) => panic!("replaced stop must not fire: {err:?}"),
+    }
+  };
+  assert_eq!(packet, unhex(BASELINE_HEX));
+  assert_eq!(stop_state.polls.load(Ordering::Acquire), 0);
+  tree.finish(Outcome::Succeeded).unwrap();
+  assert_eq!(observer.snapshot().completed, 2);
+
+  // set_pulse followed by set_stop replaces the pulse with the stop token.
+  let prior_tree = PulseTree::new(
+    Phase::new("replaced_by_stop", Total::Unknown),
+    Unstoppable,
+  );
+  let prior_observer = prior_tree.observer();
+  let prior_shared = how_far_along::Pulse::share(&prior_tree).unwrap();
+  let (stop2, stop2_state) = FireAtPoll::new(1);
+
+  let mut ctx2: Context<u8> = Config::new()
+    .with_encoder_config(noise_config(64, 64, true))
+    .with_threads(1)
+    .new_context()
+    .unwrap();
+  ctx2.set_pulse(prior_shared);
+  ctx2.set_stop(Arc::new(stop2));
+
+  let frame2 = deterministic_frame(&ctx2, 64, 64);
+  ctx2.send_frame(frame2).unwrap();
+  ctx2.flush();
+  let result = loop {
+    match ctx2.receive_packet() {
+      Ok(packet) => break Ok(packet.data),
+      Err(EncoderStatus::Encoded) => continue,
+      Err(err) => break Err(err),
+    }
+  };
+  assert_eq!(result, Err(EncoderStatus::Cancelled));
+  assert!(stop2_state.polls.load(Ordering::Acquire) >= 1);
+  assert_eq!(prior_observer.snapshot().completed, 0);
+  prior_tree.finish(Outcome::Succeeded).unwrap();
+}
+
+#[test]
+fn multi_tile_multi_thread_pulse_reports_all_superblocks() {
+  let mut config = noise_config(128, 128, true);
+  config.tiles = 4;
+
+  let tree = PulseTree::new(
+    Phase::new("multi_tile_thread", Total::Unknown),
+    Unstoppable,
+  );
+  let observer = tree.observer();
+  let mut ctx: Context<u8> = Config::new()
+    .with_encoder_config(config)
+    .with_threads(2)
+    .new_context()
+    .unwrap();
+  ctx.share_pulse(&tree).unwrap();
+
+  let frame = deterministic_frame(&ctx, 128, 128);
+  ctx.send_frame(frame).unwrap();
+  ctx.flush();
+  loop {
+    match ctx.receive_packet() {
+      Ok(_) => break,
+      Err(EncoderStatus::Encoded) => continue,
+      Err(err) => panic!("unexpected multi-tile encode error: {err:?}"),
+    }
+  }
+  tree.finish(Outcome::Succeeded).unwrap();
+
+  let snapshot = observer.snapshot();
+  assert_eq!(snapshot.total, Total::Estimated(5));
+  assert_eq!(snapshot.completed, 5);
+  assert_eq!(snapshot.fraction(), Some(1.0));
+}
+
+struct TimedOutStop;
+
+impl enough::Stop for TimedOutStop {
+  fn check(&self) -> Result<(), StopReason> {
+    Err(StopReason::TimedOut)
+  }
+}
+
+#[test]
+fn encoder_status_as_stop_reason_and_timed_out_mapping() {
+  assert_eq!(
+    EncoderStatus::Cancelled.as_stop_reason(),
+    Some(StopReason::Cancelled)
+  );
+  assert_eq!(EncoderStatus::Encoded.as_stop_reason(), None);
+  assert_eq!(EncoderStatus::LimitReached.as_stop_reason(), None);
+  assert_eq!(EncoderStatus::Failure.as_stop_reason(), None);
+
+  let tree =
+    PulseTree::new(Phase::new("timed_out", Total::Unknown), TimedOutStop);
+  let shared = how_far_along::Pulse::share(&tree).unwrap();
+  let err = encode_once(noise_config(64, 64, true), Some(shared))
+    .expect_err("TimedOut stop must abort encode");
+  assert_eq!(err, EncoderStatus::Cancelled);
+  assert_eq!(err.as_stop_reason(), Some(StopReason::Cancelled));
+  tree.finish(Outcome::Cancelled).unwrap();
 }

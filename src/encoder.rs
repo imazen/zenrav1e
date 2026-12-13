@@ -10,7 +10,9 @@
 use std::collections::VecDeque;
 use std::io::Write;
 use std::mem::MaybeUninit;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(feature = "stop")]
+use std::sync::Mutex;
 use std::{fmt, io, mem};
 
 use arg_enum_proc_macro::ArgEnum;
