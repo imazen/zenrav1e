@@ -264,6 +264,13 @@ harness = false
 [profile.dev]
 opt-level = 1
 
+[profile.test-fast]
+inherits = "dev"
+opt-level = 2
+debug = "line-tables-only"
+debug-assertions = true
+overflow-checks = true
+
 [profile.release]
 debug = true
 incremental = true
