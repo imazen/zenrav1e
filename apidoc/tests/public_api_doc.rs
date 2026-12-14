@@ -2,7 +2,9 @@
 //! Shared implementation + format docs: the `zenutils-apidoc` crate.
 //!
 //! Only `zenrav1e` is snapshotted (`ivf` is `publish = false`), with default
-//! features (`threading`) plus pinned feature surface (`stop,serialize,channel-api`):
+//! features (`threading`) plus pinned feature surface (`stop,serialize`):
+//! - `channel-api` requires `unstable`, which is not part of the supported
+//!   semver surface;
 //! - `decode_test` / `decode_test_dav1d` (aom-sys / dav1d-sys) link system
 //!   libaom/libdav1d, which CI runners and contributor machines don't
 //!   reliably have;
@@ -18,6 +20,6 @@ fn public_api_surface_docs_are_current() {
   zenutils_apidoc::ApiDoc::new()
     .workspace_dir("..")
     .crates(["zenrav1e"])
-    .pinned_features("zenrav1e", "stop,serialize,channel-api")
+    .pinned_features("zenrav1e", "stop,serialize")
     .run();
 }

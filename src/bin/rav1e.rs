@@ -495,7 +495,8 @@ fn run() -> Result<(), error::CliError> {
     if let Some(save_config) = cli.save_config {
       let mut out = File::create(save_config)
         .map_err(|e| e.context("Cannot create configuration file"))?;
-      let s = toml::to_string(&cli.enc).unwrap();
+      let s = toml::to_string(&cli.enc)
+        .map_err(|e| e.context("Cannot serialize the configuration"))?;
       out
         .write_all(s.as_bytes())
         .map_err(|e| e.context("Cannot write the configuration file"))?
