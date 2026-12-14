@@ -767,4 +767,111 @@ mod tests {
       assert!(got.is_ok(), "fps {den}/{num} should validate: {got:?}");
     }
   }
+
+  #[cfg(feature = "serialize")]
+  #[test]
+  fn deserializes_v0_1_4_encoder_config_toml_with_defaults() {
+    let v0_1_4_toml = r#"
+width = 640
+height = 480
+bit_depth = 8
+chroma_sampling = "Cs420"
+chroma_sample_position = "Unknown"
+pixel_range = "Limited"
+enable_timing_info = false
+still_picture = false
+error_resilient = false
+switch_frame_interval = 0
+min_key_frame_interval = 12
+max_key_frame_interval = 240
+low_latency = false
+quantizer = 100
+min_quantizer = 0
+bitrate = 0
+tune = "Psychovisual"
+tile_cols = 0
+tile_rows = 0
+tiles = 0
+enable_qm = false
+enable_vaq = false
+vaq_strength = 1.0
+seg_boost = 1.0
+enable_trellis = false
+max_pixel_count = 120000000
+sample_aspect_ratio = [1, 1]
+time_base = [1, 30]
+
+[speed_settings]
+multiref = true
+fast_deblock = false
+rdo_lookahead_frames = 20
+scene_detection_mode = "Standard"
+cdef = true
+lrf = true
+lru_on_skip = false
+sgr_complexity = "Reduced"
+segmentation = "Simple"
+
+[speed_settings.partition]
+encode_bottomup = false
+non_square_partition_max_threshold = "BLOCK_8X8"
+
+[speed_settings.partition.partition_range]
+min = "BLOCK_8X8"
+max = "BLOCK_64X64"
+
+[speed_settings.transform]
+reduced_tx_set = true
+tx_domain_distortion = true
+tx_domain_rate = false
+rdo_tx_decision = false
+enable_inter_tx_split = false
+
+[speed_settings.prediction]
+prediction_modes = "ComplexKeyframes"
+fine_directional_intra = true
+
+[speed_settings.motion]
+use_satd_subpel = true
+include_near_mvs = false
+me_allow_full_search = false
+"#;
+
+    let enc: EncoderConfig = toml::from_str(v0_1_4_toml)
+      .expect("v0.1.4 EncoderConfig TOML should deserialize");
+    assert_eq!(enc.speed_settings.partition.split_trial_depth, 1);
+    assert!(enc.speed_settings.prediction.intrabc_hash);
+    assert_eq!(enc.speed_settings.prediction.palette, PaletteMode::Off);
+    assert!(!enc.speed_settings.prediction.intrabc);
+    assert_eq!(enc.speed_settings.prediction.filter_intra, None);
+    assert_eq!(enc.speed_settings.prediction.num_modes_rdo_override, None);
+    assert!(!enc.speed_settings.partition.mixed_3way_partitions);
+    assert_eq!(enc.speed_settings.partition.topdown_prune, None);
+    assert_eq!(enc.speed_settings.transform.rdo_tx_size_override, None);
+    assert_eq!(enc.speed_settings.transform.rdo_tx_type_override, None);
+    assert_eq!(enc.speed_settings.transform.rdo_tx_size_depth, None);
+    assert_eq!(enc.variance_boost_strength, None);
+    assert_eq!(enc.variance_boost_deep, None);
+    assert_eq!(enc.quant_rounding_bias, None);
+    assert_eq!(enc.ssim_rdmult_strength, None);
+    assert_eq!(enc.coeff_rd_stack, None);
+
+    // Partial CoeffRdStack / TopdownPartitionPrune tables deserialize with defaults.
+    let partial_toml = format!(
+      "{v0_1_4_toml}\n[coeff_rd_stack]\ntu_zero_out = true\n\n[speed_settings.partition.topdown_prune]\nhomogeneity_gate = 3.0\n"
+    );
+    let partial: EncoderConfig = toml::from_str(&partial_toml)
+      .expect("partial 0.2.0 tables should deserialize");
+    assert_eq!(
+      partial.coeff_rd_stack,
+      Some(CoeffRdStack { tu_zero_out: true, ..CoeffRdStack::default() })
+    );
+    assert_eq!(
+      partial.speed_settings.partition.topdown_prune,
+      Some(TopdownPartitionPrune {
+        homogeneity_gate: Some(3.0),
+        ..TopdownPartitionPrune::default()
+      })
+    );
+  }
 }

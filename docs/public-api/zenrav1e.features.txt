@@ -1,5 +1,5 @@
 # zenrav1e public API — additions from non-default features
-# features: (none)
+# features: stop,serialize,channel-api
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -7,4 +7,71 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 
-(no additional public surface)
+## summary
+#
+#   inherent methods                            9
+#   re-exports                                  6
+#   trait roster entries (type × trait)        57
+#   conditional trait impls (verbatim)          7
+#
+# per-module pub lines:
+#   (root)                            6
+#   prelude                           9
+
+## items (15 lines)
+
+pub use PlanError
+pub use Pulse
+pub use SharedPulse
+pub use Stop
+pub use StopReason
+pub use Unstoppable
+pub fn prelude::Context<T>::set_pulse(&mut self, how_far::pulse::SharedPulse)
+pub fn prelude::Context<T>::set_stop(&mut self, alloc::rcs::arc::Arc<dyn enough::Stop>)
+pub fn prelude::Context<T>::share_pulse(&mut self, &dyn how_far::pulse::Pulse) -> core::result::Result<(), how_far::pulse::PlanError>
+pub fn prelude::Context<T>::set_pulse(&mut self, how_far::pulse::SharedPulse)
+pub fn prelude::Context<T>::set_stop(&mut self, alloc::rcs::arc::Arc<dyn enough::Stop>)
+pub fn prelude::Context<T>::share_pulse(&mut self, &dyn how_far::pulse::Pulse) -> core::result::Result<(), how_far::pulse::PlanError>
+pub fn prelude::Context<T>::set_pulse(&mut self, how_far::pulse::SharedPulse)
+pub fn prelude::Context<T>::set_stop(&mut self, alloc::rcs::arc::Arc<dyn enough::Stop>)
+pub fn prelude::Context<T>::share_pulse(&mut self, &dyn how_far::pulse::Pulse) -> core::result::Result<(), how_far::pulse::PlanError>
+
+## trait impls (30 types)
+
+data::EncoderStats: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::BlockSize: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::ChromaSamplePosition: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::ChromaticityPoint: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::CoeffRdStack: serde_core::ser::Serialize
+prelude::ColorDescription: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::ColorPrimaries: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::ContentLight: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::EncoderConfig: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::EncoderStatus: From<enough::reason::StopReason>, enough::reason::AsStopReason
+prelude::FrameType: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::MasteringDisplay: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::MatrixCoefficients: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::MotionSpeedSettings: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::Packet<T>: serde_core::ser::Serialize
+prelude::PaletteMode: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::PartitionRange: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::PartitionSpeedSettings: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::PixelRange: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::PredictionModesSetting: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::PredictionSpeedSettings: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::Rational: serde_core::de::Deserialize<'a>, serde_core::ser::Serialize
+prelude::SGRComplexityLevel: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::SceneDetectionSpeed: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::SegmentationLevel: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::SpeedSettings: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::TopdownPartitionPrune: serde_core::ser::Serialize
+prelude::TransferCharacteristics: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::TransformSpeedSettings: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::Tune: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+impl<'de, T> serde_core::de::Deserialize<'de> for prelude::Packet<T> where T: core::default::Default + v_frame::pixel::Pixel
+impl<'de> serde_core::de::Deserialize<'de> for prelude::CoeffRdStack where prelude::CoeffRdStack: core::default::Default
+impl<'de> serde_core::de::Deserialize<'de> for prelude::TopdownPartitionPrune where prelude::TopdownPartitionPrune: core::default::Default
+impl<'de> serde_core::de::Deserialize<'de> for prelude::CoeffRdStack where prelude::CoeffRdStack: core::default::Default
+impl<'de, T> serde_core::de::Deserialize<'de> for prelude::Packet<T> where T: core::default::Default + v_frame::pixel::Pixel
+impl<'de> serde_core::de::Deserialize<'de> for prelude::TopdownPartitionPrune where prelude::TopdownPartitionPrune: core::default::Default
+impl<'de, T> serde_core::de::Deserialize<'de> for prelude::Packet<T> where T: core::default::Default + v_frame::pixel::Pixel

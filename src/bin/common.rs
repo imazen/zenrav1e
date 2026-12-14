@@ -456,7 +456,9 @@ pub fn parse_cli() -> Result<ParsedCliOptions, CliError> {
               .and_then(|mut f| f.read_to_string(&mut config))
               .map_err(|e| e.context("Cannot open the configuration file"))?;
 
-            enc = Some(toml::from_str(&config).unwrap());
+            enc = Some(toml::from_str(&config).map_err(|e| {
+              e.context("Cannot parse the configuration file")
+            })?);
           }
         }
         #[cfg(not(feature = "serialize"))]

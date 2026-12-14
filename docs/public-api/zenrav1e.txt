@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenrav1e.txt 1181 lines (supported surface) | zenrav1e.features.txt 0 added (features: none) | zenrav1e.internal.txt 935 lines (1421 hidden + 41 excluded-feature)
+# files: zenrav1e.txt 1181 lines (supported surface) | zenrav1e.features.txt 52 added (features: stop,serialize,channel-api) | zenrav1e.internal.txt 935 lines (1421 hidden + 41 excluded-feature)
 
 ## summary
 #

@@ -70,6 +70,7 @@ fn encode_still(
     enc.speed_settings = SpeedSettings::from_preset(6);
     enc.enable_qm = true;                          // quantization matrices (~10% BD-rate)
 
+    let width = enc.width;
     let cfg = Config::new().with_encoder_config(enc);
     let mut ctx: Context<u8> = cfg.new_context()?;
 
@@ -84,7 +85,7 @@ fn encode_still(
     for (plane, src) in frame.planes.iter_mut().zip(planes) {
         // Chroma planes are subsampled by `xdec`/`ydec` for 4:2:0, so derive
         // each plane's row width from its own decimation factor.
-        let plane_width = (enc.width + (1 << plane.cfg.xdec) - 1) >> plane.cfg.xdec;
+        let plane_width = (width + (1 << plane.cfg.xdec) - 1) >> plane.cfg.xdec;
         plane.copy_from_raw_u8(src, plane_width, 1);
     }
 
@@ -145,17 +146,20 @@ ctx.set_stop(Arc::new(stopper.clone()));
 
 // From a deadline/watchdog thread (or on client disconnect):
 stopper.cancel();
-// `send_frame` / `receive_packet` then return `Err(EncoderStatus::Cancelled)`.
+// `receive_packet()` then returns `Err(EncoderStatus::Cancelled)`.
 
 // To clear cancellation again, restore the no-op token:
 ctx.set_stop(Arc::new(zenrav1e::Unstoppable));
 ```
 
 - **Cancellation + progress (`how-far`):** Pass an owned [`how_far::SharedPulse`][how-far]
-  to `Context::set_pulse` (or borrow any `&dyn how_far::Pulse` with
-  `Context::share_pulse`). Completed superblocks and frame-packaging steps
-  advance the pulse cumulatively across frames, and `set_pulse` / `share_pulse`
-  replace any control installed by `set_stop` (and vice versa). Call
+  to `Context::set_pulse`, or share a borrowed `&dyn how_far::Pulse` with
+  `Context::share_pulse` (returns `Result<(), PlanError>`, returning
+  `Err(PlanError::NotShareable)` for borrowed/scoped pulses that cannot be
+  upgraded to `SharedPulse` — use `set_pulse` with an owned `SharedPulse`
+  instead). Completed superblocks and frame-packaging steps advance the pulse
+  cumulatively across frames, and `set_pulse` / `share_pulse` replace any
+  control installed by `set_stop` (and vice versa). Call
   `ctx.set_pulse(zenrav1e::SharedPulse::default())` to clear.
 
 `zenrav1e` re-exports `Stop`, `StopReason`, and `Unstoppable` from

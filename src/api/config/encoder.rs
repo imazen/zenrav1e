@@ -45,6 +45,7 @@ pub(crate) const MAX_FRAME_RATE: u64 = 65536;
 /// documentation and zenavif docs/COEFF_RD_STACK.md for the mechanism map
 /// and measured context.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "serialize", serde(default))]
 pub struct CoeffRdStack {
   /// Flat forward-quant rounding offset in 1/256 quantizer-step units,
   /// applied to DC, AC and the EOB dead-zone alike (same mechanics as
@@ -224,6 +225,7 @@ pub struct EncoderConfig {
   /// global default.
   ///
   /// [`Tune::Ssimulacra2`]: crate::prelude::Tune::Ssimulacra2
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub variance_boost_strength: Option<f64>,
 
   /// Deep-flat Variance Boost ramp: `(deep_strength, ceil_log2)`. When set,
@@ -239,6 +241,7 @@ pub struct EncoderConfig {
   /// superblocks that the global strength fit measured as
   /// butteraugli-vetoed on photos. `None` = flat strength (byte-identical).
   /// Valid: strength finite 0.0..=6.0, ceil_log2 1..=10.
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub variance_boost_deep: Option<(f64, u8)>,
 
   /// Flat quantizer rounding bias, in 1/256 units of the quantizer step.
@@ -260,6 +263,7 @@ pub struct EncoderConfig {
   /// Encoder-side value choice only — no bitstream syntax changes. Applies
   /// to every frame this encoder quantizes (not tune-gated), including the
   /// trellis-off path zenavif ships.
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub quant_rounding_bias: Option<u8>,
 
   /// Per-16×16 ssim-rdmult λ scaling strength, a port of libaom's
@@ -285,6 +289,7 @@ pub struct EncoderConfig {
   /// Only effective under [`Tune::Ssimulacra2`]. Valid range 0.0..=4.0.
   ///
   /// [`Tune::Ssimulacra2`]: crate::prelude::Tune::Ssimulacra2
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub ssim_rdmult_strength: Option<f64>,
 
   /// The composed coefficient-level RD valuation stack — libaom's coupled
@@ -319,6 +324,7 @@ pub struct EncoderConfig {
   /// +2.67% med / 20-of-23 butteraugli vetoes; forced trellis alone
   /// +0.32..0.55%) — this knob exists to measure the composition aom
   /// actually ships, which neither probe reached.
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub coeff_rd_stack: Option<CoeffRdStack>,
 
   /// Maximum pixel count (width * height). Default 120_000_000 (120 megapixels).

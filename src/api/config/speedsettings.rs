@@ -240,6 +240,7 @@ pub struct TransformSpeedSettings {
   /// searches intra tx sizes with RDO (the frame codes `TX_MODE_SELECT`)
   /// even when `rdo_tx_decision` is off; `Some(false)` pins the largest
   /// legal tx size (`TX_MODE_LARGEST`) even when it is on.
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub rdo_tx_size_override: Option<bool>,
 
   /// Decouples the intra transform-TYPE half of
@@ -250,6 +251,7 @@ pub struct TransformSpeedSettings {
   /// is being coded — this works under `TX_MODE_LARGEST` too, since
   /// tx-type signaling is independent of the frame tx mode. `Some(false)`
   /// codes `DCT_DCT` only.
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub rdo_tx_type_override: Option<bool>,
 
   /// Caps the intra tx-size RDO walk depth (split levels evaluated below
@@ -261,6 +263,7 @@ pub struct TransformSpeedSettings {
   /// largest (the frame still codes `TX_MODE_SELECT`, so this isolates
   /// the per-block depth-signaling overhead). Ignored when intra tx-size
   /// RDO is off.
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub rdo_tx_size_depth: Option<u8>,
 
   /// Enable tx split for inter mode block.
@@ -315,6 +318,7 @@ pub struct PartitionSpeedSettings {
   /// improvement. Disabled (the default at every speed preset) keeps the
   /// search byte-identical to builds without this feature — it is an
   /// explicit opt-in for beyond-matched-speed operating points.
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub mixed_3way_partitions: bool,
 
   /// Recursion depth of the top-down SPLIT-trial cost refinement
@@ -326,6 +330,10 @@ pub struct PartitionSpeedSettings {
   /// where large partition ranges are searched, at extra encode cost.
   /// Only meaningful above the minimum partition size; an explicit opt-in
   /// for beyond-matched-speed operating points.
+  #[cfg_attr(
+    feature = "serialize",
+    serde(default = "default_split_trial_depth")
+  )]
   pub split_trial_depth: u8,
 
   /// Early-exit pruning schedule for the top-down partition search
@@ -340,11 +348,17 @@ pub struct PartitionSpeedSettings {
   /// HORZ/VERT (and 16-parent 4-way) candidates affordable at fast
   /// presets, where the historical alternative was deleting them from
   /// the candidate list outright.
-  #[serde(default)]
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub topdown_prune: Option<TopdownPartitionPrune>,
 }
 
+#[cfg(feature = "serialize")]
+const fn default_split_trial_depth() -> u8 {
+  1
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "serialize", serde(default))]
 /// Gate thresholds for the pruned top-down partition candidate walk
 /// (`PartitionSpeedSettings::topdown_prune`). Every field is an
 /// independent opt-in; an all-`None` value only re-orders the walk
@@ -420,6 +434,7 @@ pub struct PredictionSpeedSettings {
   /// (always the case for still pictures). Helps screen content (text,
   /// plots, UI); wasted work on photographic content — `Auto` runs a
   /// per-frame detection pass to decide.
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub palette: PaletteMode,
 
   /// Search intra block copy (intraBC) on intra frames (AV1 screen
@@ -434,6 +449,7 @@ pub struct PredictionSpeedSettings {
   /// (deblocking, CDEF, LRF) for the frame per the AV1 spec — the
   /// detection exists precisely to limit that trade to frames where the
   /// copy tool pays for it.
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub intrabc: bool,
 
   /// Use the hash-based exact-match candidate table in the intraBC search
@@ -445,11 +461,13 @@ pub struct PredictionSpeedSettings {
   /// that a local search never reaches. Inert unless
   /// [`intrabc`](Self::intrabc) is on (and the frame's screen-content
   /// gates arm it).
+  #[cfg_attr(feature = "serialize", serde(default = "default_intrabc_hash"))]
   pub intrabc_hash: bool,
 
   /// Override the sequence-level filter-intra enable (`None` derives it
   /// from `prediction_modes >= ComplexKeyframes`, the historical
   /// behavior).
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub filter_intra: Option<bool>,
 
   /// Override the number of intra prediction modes that reach full RDO on
@@ -466,7 +484,13 @@ pub struct PredictionSpeedSettings {
   /// still images every frame is a keyframe, so this is the still-image
   /// intra-mode dial (e.g. `Some(5)` = the top-5 midpoint between the
   /// historical 3 and 7).
+  #[cfg_attr(feature = "serialize", serde(default))]
   pub num_modes_rdo_override: Option<u8>,
+}
+
+#[cfg(feature = "serialize")]
+const fn default_intrabc_hash() -> bool {
+  true
 }
 
 /// Palette mode search policy (AV1 screen content tool).
