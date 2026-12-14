@@ -1,5 +1,5 @@
 # zenrav1e public API — doc(hidden) items and excluded-feature surface
-# excluded features: (none)
+# excluded features: _fuzz_replay
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,27 +9,27 @@
 
 ## summary
 #
-#   pub modules                                 2
-#   pub types (struct/enum/trait/alias)        75
+#   pub modules                                 3
+#   pub types (struct/enum/trait/alias)        78
 #   pub consts/statics                        161
-#   free functions                              8
-#   inherent methods                          317
-#   struct fields                             207
-#   enum variants                              21
+#   free functions                             12
+#   inherent methods                          323
+#   struct fields                             222
+#   enum variants                              19
 #   re-exports                                  1
-#   trait roster entries (type × trait)       192
-#   auto-trait-complete types                  31
-#   auto-trait exceptions                      29
+#   trait roster entries (type × trait)       205
+#   auto-trait-complete types                  32
+#   auto-trait exceptions                      23
 #
 # per-module pub lines:
-#   (root)                           68
-#   config                            1
-#   context                         390
+#   (root)                           67
+#   context                         403
 #   data                              1
-#   prelude                          53
-#   tiling                          279
+#   fuzzing                          13
+#   prelude                          37
+#   tiling                          298
 
-## items (790 lines)
+## items (817 lines)
 
 #[repr(C)] pub struct context::CDFContext
 #[repr(C)] pub struct context::NMVComponent
@@ -185,8 +185,7 @@ pub enum context::CFLSign
 pub enum context::SegLvl
 pub enum context::TxClass
 pub enum tiling::Area
-pub fn config::CpuFeatureLevel::assert_fields_are_eq(&self)
-pub fn context::Block::clone(&self) -> context::Block
+pub fn context::Block::clone(&self) -> Self
 pub fn context::Block::default() -> context::Block
 pub fn context::Block::has_second_ref(&self) -> bool
 pub fn context::Block::is_inter(&self) -> bool
@@ -197,42 +196,41 @@ pub fn context::BlockContext<'_>::update_partition_context(&mut self, context::T
 pub fn context::BlockContext<'a>::checkpoint(&self, &context::TileBlockOffset, v_frame::pixel::ChromaSampling) -> context::BlockContextCheckpoint
 pub fn context::BlockContext<'a>::get_txb_ctx(&self, prelude::BlockSize, transform::TxSize, usize, context::TileBlockOffset, usize, usize, usize, usize) -> context::TXB_CTX
 pub fn context::BlockContext<'a>::intra_inter_context(&self, context::TileBlockOffset) -> usize
-pub fn context::BlockContext<'a>::new(&'a mut tiling::TileBlocksMut<'a>) -> Self
+pub fn context::BlockContext<'a>::new(&'a mut tiling::TileBlocksMut<'_>) -> Self
 pub fn context::BlockContext<'a>::reset_left_contexts(&mut self, usize)
 pub fn context::BlockContext<'a>::rollback(&mut self, &context::BlockContextCheckpoint)
 pub fn context::BlockContext<'a>::set_coeff_context(&mut self, usize, context::TileBlockOffset, transform::TxSize, usize, usize, u8)
 pub fn context::BlockContext<'a>::set_dc_sign(&mut u32, i32)
 pub fn context::BlockContext<'a>::update_tx_size_context(&mut self, context::TileBlockOffset, prelude::BlockSize, transform::TxSize, bool)
-pub fn context::BlockContextCheckpoint::clone(&self) -> context::BlockContextCheckpoint
+pub fn context::BlockContextCheckpoint::clone(&self) -> Self
 pub fn context::BlockOffset::assert_fields_are_eq(&self)
-pub fn context::BlockOffset::clone(&self) -> context::BlockOffset
-pub fn context::BlockOffset::default() -> context::BlockOffset
-pub fn context::BlockOffset::eq(&self, &context::BlockOffset) -> bool
+pub fn context::BlockOffset::clone(&self) -> Self
+pub fn context::BlockOffset::default() -> Self
+pub fn context::BlockOffset::eq(&self, &Self) -> bool
 pub fn context::BlockOffset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn context::CDFContext::build_map(&self) -> alloc::vec::Vec<(&'static str, usize, usize)>
-pub fn context::CDFContext::clone(&self) -> context::CDFContext
+pub fn context::CDFContext::clone(&self) -> Self
 pub fn context::CDFContext::count_lrf_switchable<W: ec::Writer>(&self, &W, &tiling::TileRestorationState<'_>, lrf::RestorationFilter, usize) -> u32
 pub fn context::CDFContext::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn context::CDFContext::new(u8) -> context::CDFContext
 pub fn context::CDFContext::offset<const CDF_LEN: usize>(&self, *const [u16; CDF_LEN]) -> context::CDFOffset<CDF_LEN>
 pub fn context::CDFContext::reset_counts(&mut self)
-pub fn context::CDFContextCheckpoint::clone(&self) -> context::CDFContextCheckpoint
+pub fn context::CDFContextCheckpoint::clone(&self) -> Self
 pub fn context::CDFContextLog::clear(&mut self)
 pub fn context::CDFContextLog::default() -> Self
-pub fn context::CDFContextLog::push<const CDF_LEN: usize>(&mut self, &mut context::CDFContext, context::CDFOffset<CDF_LEN>) -> &mut [u16; CDF_LEN]
+pub fn context::CDFContextLog::push<'a, const CDF_LEN: usize>(&mut self, &'a mut context::CDFContext, context::CDFOffset<CDF_LEN>) -> &'a mut [u16; CDF_LEN]
 pub fn context::CDFContextLog::rollback(&mut self, &mut context::CDFContext, &context::CDFContextCheckpoint)
 pub fn context::CFLParams::alpha(self, usize) -> i16
-pub fn context::CFLParams::clone(&self) -> context::CFLParams
+pub fn context::CFLParams::clone(&self) -> Self
 pub fn context::CFLParams::context(self, usize) -> usize
 pub fn context::CFLParams::default() -> Self
 pub fn context::CFLParams::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn context::CFLParams::index(self, usize) -> u32
 pub fn context::CFLParams::joint_sign(self) -> u32
-pub fn context::CFLSign::assert_fields_are_eq(&self)
-pub fn context::CFLSign::clone(&self) -> context::CFLSign
-pub fn context::CFLSign::eq(&self, &context::CFLSign) -> bool
+pub fn context::CFLSign::clone(&self) -> Self
+pub fn context::CFLSign::eq(&self, &Self) -> bool
 pub fn context::CFLSign::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn context::CandidateMV::clone(&self) -> context::CandidateMV
+pub fn context::CandidateMV::clone(&self) -> Self
 pub fn context::ContextWriter<'_>::count_lrf_switchable<W: ec::Writer>(&self, &W, &tiling::TileRestorationState<'_>, lrf::RestorationFilter, usize) -> u32
 pub fn context::ContextWriter<'_>::encode_mv_component<W: ec::Writer>(&mut self, &mut W, i32, usize, partition::MvSubpelPrecision)
 pub fn context::ContextWriter<'_>::fill_neighbours_ref_counts(&mut self, context::TileBlockOffset)
@@ -244,13 +242,15 @@ pub fn context::ContextWriter<'_>::get_comp_mode_ctx(&self, context::TileBlockOf
 pub fn context::ContextWriter<'_>::get_comp_ref_type_ctx(&self, context::TileBlockOffset) -> usize
 pub fn context::ContextWriter<'_>::get_eob_pos_token(u16) -> (u32, u32)
 pub fn context::ContextWriter<'_>::get_nz_mag(&[u8], usize, context::TxClass) -> usize
-pub fn context::ContextWriter<'_>::get_nz_map_contexts<'c>(&self, &mut [u8], &[u16], u16, transform::TxSize, context::TxClass, &'c mut [core::mem::maybe_uninit::MaybeUninit<i8>]) -> &'c mut [i8]
+pub fn context::ContextWriter<'_>::get_nz_map_contexts<'c>(&self, &mut [u8], &[u16], u16, transform::TxSize, context::TxClass, &'c mut [i8]) -> &'c mut [i8]
 pub fn context::ContextWriter<'_>::get_pred_ctx_brf_or_arf2(&self, context::TileBlockOffset) -> usize
 pub fn context::ContextWriter<'_>::get_pred_ctx_brfarf2_or_arf(&self, context::TileBlockOffset) -> usize
 pub fn context::ContextWriter<'_>::get_pred_ctx_last3_or_gold(&self, context::TileBlockOffset) -> usize
 pub fn context::ContextWriter<'_>::get_pred_ctx_last_or_last2(&self, context::TileBlockOffset) -> usize
 pub fn context::ContextWriter<'_>::get_pred_ctx_ll2_or_l3gld(&self, context::TileBlockOffset) -> usize
 pub fn context::ContextWriter<'_>::get_segment_pred(&self, context::TileBlockOffset, u8) -> (u8, u8)
+pub fn context::ContextWriter<'_>::palette_cache_uv(&self, context::TileBlockOffset) -> arrayvec::arrayvec::ArrayVec<u16, PALETTE_CACHE_SIZE>
+pub fn context::ContextWriter<'_>::palette_cache_y(&self, context::TileBlockOffset) -> arrayvec::arrayvec::ArrayVec<u16, PALETTE_CACHE_SIZE>
 pub fn context::ContextWriter<'_>::txb_init_levels<T: v_frame::pixel::Coefficient>(&self, &[T], usize, &mut [u8], usize)
 pub fn context::ContextWriter<'_>::write_angle_delta<W: ec::Writer>(&mut self, &mut W, i8, prelude::PredictionMode)
 pub fn context::ContextWriter<'_>::write_block_deblock_deltas<W: ec::Writer>(&mut self, &mut W, context::TileBlockOffset, bool, usize)
@@ -258,6 +258,7 @@ pub fn context::ContextWriter<'_>::write_cdef<W: ec::Writer>(&mut self, &mut W, 
 pub fn context::ContextWriter<'_>::write_cfl_alphas<W: ec::Writer>(&mut self, &mut W, context::CFLParams)
 pub fn context::ContextWriter<'_>::write_coeffs_lv_map<T: v_frame::pixel::Coefficient, W: ec::Writer>(&mut self, &mut W, usize, context::TileBlockOffset, &[T], u16, prelude::PredictionMode, transform::TxSize, prelude::TxType, prelude::BlockSize, usize, usize, bool, usize, usize, bool, predict::FilterIntraMode) -> bool
 pub fn context::ContextWriter<'_>::write_compound_mode<W: ec::Writer>(&mut self, &mut W, prelude::PredictionMode, usize)
+pub fn context::ContextWriter<'_>::write_delta_q_index<W: ec::Writer>(&mut self, &mut W, i32)
 pub fn context::ContextWriter<'_>::write_drl_mode<W: ec::Writer>(&mut self, &mut W, bool, usize)
 pub fn context::ContextWriter<'_>::write_filter_intra_mode<W: ec::Writer>(&mut self, &mut W, predict::FilterIntraMode)
 pub fn context::ContextWriter<'_>::write_inter_mode<W: ec::Writer>(&mut self, &mut W, prelude::PredictionMode, usize)
@@ -267,6 +268,8 @@ pub fn context::ContextWriter<'_>::write_intra_uv_mode<W: ec::Writer>(&mut self,
 pub fn context::ContextWriter<'_>::write_is_inter<W: ec::Writer>(&mut self, &mut W, context::TileBlockOffset, bool)
 pub fn context::ContextWriter<'_>::write_lrf<W: ec::Writer>(&mut self, &mut W, &mut tiling::TileRestorationStateMut<'_>, context::TileSuperBlockOffset, usize)
 pub fn context::ContextWriter<'_>::write_mv<W: ec::Writer>(&mut self, &mut W, mc::MotionVector, mc::MotionVector, partition::MvSubpelPrecision)
+pub fn context::ContextWriter<'_>::write_palette_uv_color_index_map<W: ec::Writer>(&mut self, &mut W, &[u8], usize, usize, usize, usize)
+pub fn context::ContextWriter<'_>::write_palette_y_color_index_map<W: ec::Writer>(&mut self, &mut W, &[u8], usize, usize, usize, usize)
 pub fn context::ContextWriter<'_>::write_partition(&mut self, &mut impl ec::Writer, context::TileBlockOffset, partition::PartitionType, prelude::BlockSize)
 pub fn context::ContextWriter<'_>::write_ref_frames<T: v_frame::pixel::Pixel, W: ec::Writer>(&mut self, &mut W, &encoder::FrameInvariants<T>, context::TileBlockOffset)
 pub fn context::ContextWriter<'_>::write_segmentation<W: ec::Writer>(&mut self, &mut W, context::TileBlockOffset, prelude::BlockSize, bool, u8)
@@ -275,55 +278,54 @@ pub fn context::ContextWriter<'_>::write_tx_size_inter<W: ec::Writer>(&mut self,
 pub fn context::ContextWriter<'_>::write_tx_size_intra<W: ec::Writer>(&mut self, &mut W, context::TileBlockOffset, prelude::BlockSize, transform::TxSize)
 pub fn context::ContextWriter<'_>::write_tx_type<W: ec::Writer>(&mut self, &mut W, transform::TxSize, prelude::TxType, prelude::PredictionMode, bool, bool, bool, predict::FilterIntraMode)
 pub fn context::ContextWriter<'_>::write_use_filter_intra<W: ec::Writer>(&mut self, &mut W, bool, prelude::BlockSize)
-pub fn context::ContextWriter<'_>::write_use_palette_mode<W: ec::Writer>(&mut self, &mut W, bool, prelude::BlockSize, context::TileBlockOffset, prelude::PredictionMode, prelude::PredictionMode, usize, usize, v_frame::pixel::ChromaSampling)
+pub fn context::ContextWriter<'_>::write_use_intrabc<W: ec::Writer>(&mut self, &mut W, bool)
+pub fn context::ContextWriter<'_>::write_use_palette_mode<W: ec::Writer>(&mut self, &mut W, core::option::Option<&palette::PaletteData>, core::option::Option<&palette::PaletteUvData>, prelude::BlockSize, context::TileBlockOffset, prelude::PredictionMode, prelude::PredictionMode, usize, usize, v_frame::pixel::ChromaSampling, usize)
 pub fn context::ContextWriter<'a>::checkpoint(&self, &context::TileBlockOffset, v_frame::pixel::ChromaSampling) -> context::ContextWriterCheckpoint
 pub fn context::ContextWriter<'a>::new(&'a mut context::CDFContext, context::BlockContext<'a>) -> Self
 pub fn context::ContextWriter<'a>::rollback(&mut self, &context::ContextWriterCheckpoint)
-pub fn context::ContextWriterCheckpoint::clone(&self) -> context::ContextWriterCheckpoint
-pub fn context::FieldMap::default() -> context::FieldMap
+pub fn context::ContextWriterCheckpoint::clone(&self) -> Self
+pub fn context::FieldMap::default() -> Self
 pub fn context::FieldMap::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn context::FrameBlocks::as_tile_blocks(&self) -> tiling::TileBlocks<'_>
 pub fn context::FrameBlocks::as_tile_blocks_mut(&mut self) -> tiling::TileBlocksMut<'_>
-pub fn context::FrameBlocks::clone(&self) -> context::FrameBlocks
+pub fn context::FrameBlocks::clone(&self) -> Self
 pub fn context::FrameBlocks::index(&self, usize) -> &Self::Output
 pub fn context::FrameBlocks::index(&self, context::PlaneBlockOffset) -> &Self::Output
 pub fn context::FrameBlocks::index_mut(&mut self, usize) -> &mut Self::Output
 pub fn context::FrameBlocks::index_mut(&mut self, context::PlaneBlockOffset) -> &mut Self::Output
 pub fn context::FrameBlocks::new(usize, usize) -> Self
-pub fn context::NMVComponent::clone(&self) -> context::NMVComponent
-pub fn context::NMVContext::clone(&self) -> context::NMVContext
+pub fn context::NMVComponent::clone(&self) -> Self
+pub fn context::NMVContext::clone(&self) -> Self
 pub fn context::PlaneBlockOffset::assert_fields_are_eq(&self)
-pub fn context::PlaneBlockOffset::clone(&self) -> context::PlaneBlockOffset
-pub fn context::PlaneBlockOffset::eq(&self, &context::PlaneBlockOffset) -> bool
+pub fn context::PlaneBlockOffset::clone(&self) -> Self
+pub fn context::PlaneBlockOffset::eq(&self, &Self) -> bool
 pub fn context::PlaneBlockOffset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn context::PlaneBlockOffset::with_offset(self, isize, isize) -> context::PlaneBlockOffset
 pub fn context::PlaneSuperBlockOffset::add(self, Self) -> Self::Output
 pub fn context::PlaneSuperBlockOffset::assert_fields_are_eq(&self)
-pub fn context::PlaneSuperBlockOffset::clone(&self) -> context::PlaneSuperBlockOffset
-pub fn context::PlaneSuperBlockOffset::eq(&self, &context::PlaneSuperBlockOffset) -> bool
+pub fn context::PlaneSuperBlockOffset::clone(&self) -> Self
+pub fn context::PlaneSuperBlockOffset::eq(&self, &Self) -> bool
 pub fn context::PlaneSuperBlockOffset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn context::SegLvl::assert_fields_are_eq(&self)
-pub fn context::SegLvl::clone(&self) -> context::SegLvl
-pub fn context::SegLvl::eq(&self, &context::SegLvl) -> bool
+pub fn context::SegLvl::clone(&self) -> Self
+pub fn context::SegLvl::eq(&self, &Self) -> bool
 pub fn context::SuperBlockOffset::add(self, Self) -> Self::Output
 pub fn context::SuperBlockOffset::assert_fields_are_eq(&self)
-pub fn context::SuperBlockOffset::clone(&self) -> context::SuperBlockOffset
-pub fn context::SuperBlockOffset::eq(&self, &context::SuperBlockOffset) -> bool
+pub fn context::SuperBlockOffset::clone(&self) -> Self
+pub fn context::SuperBlockOffset::eq(&self, &Self) -> bool
 pub fn context::SuperBlockOffset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn context::TileBlockOffset::assert_fields_are_eq(&self)
-pub fn context::TileBlockOffset::clone(&self) -> context::TileBlockOffset
-pub fn context::TileBlockOffset::default() -> context::TileBlockOffset
-pub fn context::TileBlockOffset::eq(&self, &context::TileBlockOffset) -> bool
+pub fn context::TileBlockOffset::clone(&self) -> Self
+pub fn context::TileBlockOffset::default() -> Self
+pub fn context::TileBlockOffset::eq(&self, &Self) -> bool
 pub fn context::TileBlockOffset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn context::TileBlockOffset::with_offset(self, isize, isize) -> context::TileBlockOffset
 pub fn context::TileSuperBlockOffset::add(self, Self) -> Self::Output
 pub fn context::TileSuperBlockOffset::assert_fields_are_eq(&self)
-pub fn context::TileSuperBlockOffset::clone(&self) -> context::TileSuperBlockOffset
-pub fn context::TileSuperBlockOffset::eq(&self, &context::TileSuperBlockOffset) -> bool
+pub fn context::TileSuperBlockOffset::clone(&self) -> Self
+pub fn context::TileSuperBlockOffset::eq(&self, &Self) -> bool
 pub fn context::TileSuperBlockOffset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn context::TxClass::assert_fields_are_eq(&self)
-pub fn context::TxClass::clone(&self) -> context::TxClass
-pub fn context::TxClass::eq(&self, &context::TxClass) -> bool
+pub fn context::TxClass::clone(&self) -> Self
+pub fn context::TxClass::eq(&self, &Self) -> bool
 pub fn context::get_mv_class(u32) -> (usize, u32)
 pub fn context::get_tx_set(transform::TxSize, bool, bool) -> transform::TxSet
 pub fn context::get_tx_set_index(transform::TxSize, bool, bool) -> i8
@@ -333,48 +335,42 @@ pub fn context::mv_joint_horizontal(partition::MvJointType) -> bool
 pub fn context::mv_joint_vertical(partition::MvJointType) -> bool
 pub fn context::uv_intra_mode_to_tx_type_context(prelude::PredictionMode) -> prelude::TxType
 pub fn data::EncoderStats::assert_fields_are_eq(&self)
-pub fn prelude::BlockSize::assert_fields_are_eq(&self)
-pub fn prelude::ChromaSamplePosition::assert_fields_are_eq(&self)
-pub fn prelude::ColorPrimaries::assert_fields_are_eq(&self)
+pub fn fuzzing::ArbitraryConfig::arbitrary(&mut arbitrary::unstructured::Unstructured<'_>) -> core::result::Result<Self, arbitrary::error::Error>
+pub fn fuzzing::ArbitraryConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn fuzzing::ArbitraryEncoder::arbitrary(&mut arbitrary::unstructured::Unstructured<'_>) -> core::result::Result<Self, arbitrary::error::Error>
+pub fn fuzzing::ArbitraryEncoder::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn fuzzing::DecodeTestParameters<T>::arbitrary(&mut arbitrary::unstructured::Unstructured<'_>) -> core::result::Result<Self, arbitrary::error::Error>
+pub fn fuzzing::DecodeTestParameters<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn fuzzing::fuzz_construct_context(fuzzing::ArbitraryConfig)
+pub fn fuzzing::fuzz_construct_context_bytes(&[u8])
+pub fn fuzzing::fuzz_encode(fuzzing::ArbitraryEncoder)
+pub fn fuzzing::fuzz_encode_bytes(&[u8])
 pub fn prelude::Config::tiling_info(&self) -> prelude::ConfigResult<tiling::TilingInfo>
-pub fn prelude::EncoderStatus::assert_fields_are_eq(&self)
-pub fn prelude::FrameType::assert_fields_are_eq(&self)
-pub fn prelude::FrameTypeOverride::assert_fields_are_eq(&self)
 pub fn prelude::InvalidConfig::assert_fields_are_eq(&self)
-pub fn prelude::MatrixCoefficients::assert_fields_are_eq(&self)
-pub fn prelude::PixelRange::assert_fields_are_eq(&self)
-pub fn prelude::PredictionMode::assert_fields_are_eq(&self)
 pub fn prelude::PredictionMode::predict_inter<T: v_frame::pixel::Pixel>(self, &encoder::FrameInvariants<T>, tiling::TileRect, usize, v_frame::plane::PlaneOffset, &mut tiling::PlaneRegionMut<'_, T>, usize, usize, [partition::RefType; 2], [mc::MotionVector; 2], &mut predict::InterCompoundBuffers)
 pub fn prelude::PredictionMode::predict_inter_compound<T: v_frame::pixel::Pixel>(self, &encoder::FrameInvariants<T>, tiling::TileRect, usize, v_frame::plane::PlaneOffset, &mut tiling::PlaneRegionMut<'_, T>, usize, usize, [partition::RefType; 2], [mc::MotionVector; 2], &mut predict::InterCompoundBuffers)
 pub fn prelude::PredictionMode::predict_inter_single<T: v_frame::pixel::Pixel>(self, &encoder::FrameInvariants<T>, tiling::TileRect, usize, v_frame::plane::PlaneOffset, &mut tiling::PlaneRegionMut<'_, T>, usize, usize, partition::RefType, mc::MotionVector)
 pub fn prelude::PredictionMode::predict_intra<T: v_frame::pixel::Pixel>(self, tiling::TileRect, &mut tiling::PlaneRegionMut<'_, T>, transform::TxSize, usize, &[i16], predict::IntraParam, core::option::Option<predict::IntraEdgeFilterParameters>, &partition::IntraEdge<'_, T>, config::CpuFeatureLevel)
-pub fn prelude::PredictionModesSetting::assert_fields_are_eq(&self)
-pub fn prelude::SGRComplexityLevel::assert_fields_are_eq(&self)
-pub fn prelude::SceneDetectionSpeed::assert_fields_are_eq(&self)
-pub fn prelude::SegmentationLevel::assert_fields_are_eq(&self)
-pub fn prelude::TransferCharacteristics::assert_fields_are_eq(&self)
-pub fn prelude::Tune::assert_fields_are_eq(&self)
-pub fn prelude::TxType::assert_fields_are_eq(&self)
-pub fn tiling::Area::clone(&self) -> tiling::Area
+pub fn tiling::Area::clone(&self) -> Self
 pub fn tiling::Area::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn tiling::CodedBlockInfo::clone(&self) -> tiling::CodedBlockInfo
+pub fn tiling::CodedBlockInfo::clone(&self) -> Self
 pub fn tiling::CodedBlockInfo::default() -> Self
 pub fn tiling::CodedBlockInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::HorzWindows<'a, T>::next(&mut self) -> core::option::Option<Self::Item>
 pub fn tiling::HorzWindows<'a, T>::nth(&mut self, usize) -> core::option::Option<Self::Item>
 pub fn tiling::HorzWindows<'a, T>::size_hint(&self) -> (usize, core::option::Option<usize>)
-pub fn tiling::MiTileState::clone(&self) -> tiling::MiTileState
+pub fn tiling::MiTileState::clone(&self) -> Self
 pub fn tiling::MiTileState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::MiTileState::index(&self, usize) -> &Self::Output
 pub fn tiling::MiTileState::index_mut(&mut self, usize) -> &mut Self::Output
 pub fn tiling::MiTileState::new(usize, usize) -> Self
+pub fn tiling::PlaneRegion<'_, T>::home(&self) -> Self
 pub fn tiling::PlaneRegion<'_, T>::index(&self, usize) -> &Self::Output
 pub fn tiling::PlaneRegion<'a, T>::data_ptr(&self) -> *const T
 pub fn tiling::PlaneRegion<'a, T>::empty(&'a v_frame::plane::PlaneConfig) -> Self
 pub fn tiling::PlaneRegion<'a, T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::PlaneRegion<'a, T>::frame_block_offset(&self) -> context::PlaneBlockOffset
 pub fn tiling::PlaneRegion<'a, T>::from_slice(&'a [T], &'a v_frame::plane::PlaneConfig, tiling::Rect) -> Self
-pub fn tiling::PlaneRegion<'a, T>::home(&self) -> Self
 pub fn tiling::PlaneRegion<'a, T>::horz_windows(&self, usize) -> tiling::HorzWindows<'_, T>
 pub fn tiling::PlaneRegion<'a, T>::is_null(&self) -> bool
 pub fn tiling::PlaneRegion<'a, T>::new(&'a v_frame::plane::Plane<T>, tiling::Rect) -> Self
@@ -388,6 +384,8 @@ pub fn tiling::PlaneRegion<'a, T>::to_frame_super_block_offset(&self, context::T
 pub fn tiling::PlaneRegion<'a, T>::vert_windows(&self, usize) -> tiling::VertWindows<'_, T>
 pub fn tiling::PlaneRegionMut<'_, T>::as_const(&self) -> tiling::PlaneRegion<'_, T>
 pub fn tiling::PlaneRegionMut<'_, T>::data_ptr_mut(&mut self) -> *mut T
+pub fn tiling::PlaneRegionMut<'_, T>::drop(&mut self)
+pub fn tiling::PlaneRegionMut<'_, T>::home(&mut self) -> tiling::PlaneRegionMut<'_, T>
 pub fn tiling::PlaneRegionMut<'_, T>::index(&self, usize) -> &Self::Output
 pub fn tiling::PlaneRegionMut<'_, T>::index_mut(&mut self, usize) -> &mut Self::Output
 pub fn tiling::PlaneRegionMut<'_, T>::rows_iter_mut(&mut self) -> tiling::RowsIterMut<'_, T>
@@ -397,7 +395,6 @@ pub fn tiling::PlaneRegionMut<'a, T>::empty(&'a v_frame::plane::PlaneConfig) -> 
 pub fn tiling::PlaneRegionMut<'a, T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::PlaneRegionMut<'a, T>::frame_block_offset(&self) -> context::PlaneBlockOffset
 pub fn tiling::PlaneRegionMut<'a, T>::from_slice(&'a mut [T], &'a v_frame::plane::PlaneConfig, tiling::Rect) -> Self
-pub fn tiling::PlaneRegionMut<'a, T>::home(&self) -> Self
 pub fn tiling::PlaneRegionMut<'a, T>::horz_windows(&self, usize) -> tiling::HorzWindows<'_, T>
 pub fn tiling::PlaneRegionMut<'a, T>::is_null(&self) -> bool
 pub fn tiling::PlaneRegionMut<'a, T>::new(&'a mut v_frame::plane::Plane<T>, tiling::Rect) -> Self
@@ -410,37 +407,47 @@ pub fn tiling::PlaneRegionMut<'a, T>::to_frame_plane_offset(&self, v_frame::plan
 pub fn tiling::PlaneRegionMut<'a, T>::to_frame_super_block_offset(&self, context::TileSuperBlockOffset, usize) -> context::PlaneSuperBlockOffset
 pub fn tiling::PlaneRegionMut<'a, T>::vert_windows(&self, usize) -> tiling::VertWindows<'_, T>
 pub fn tiling::Rect::assert_fields_are_eq(&self)
-pub fn tiling::Rect::clone(&self) -> tiling::Rect
-pub fn tiling::Rect::default() -> tiling::Rect
-pub fn tiling::Rect::eq(&self, &tiling::Rect) -> bool
+pub fn tiling::Rect::clone(&self) -> Self
+pub fn tiling::Rect::default() -> Self
+pub fn tiling::Rect::eq(&self, &Self) -> bool
 pub fn tiling::Rect::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::Rect::from(tiling::TileRect) -> tiling::Rect
+pub fn tiling::RowsIter<'_, T>::len(&self) -> usize
+pub fn tiling::RowsIter<'a, T>::count(self) -> usize
 pub fn tiling::RowsIter<'a, T>::next(&mut self) -> core::option::Option<Self::Item>
+pub fn tiling::RowsIter<'a, T>::nth(&mut self, usize) -> core::option::Option<Self::Item>
 pub fn tiling::RowsIter<'a, T>::size_hint(&self) -> (usize, core::option::Option<usize>)
+pub fn tiling::RowsIterMut<'_, T>::len(&self) -> usize
+pub fn tiling::RowsIterMut<'a, T>::count(self) -> usize
 pub fn tiling::RowsIterMut<'a, T>::next(&mut self) -> core::option::Option<Self::Item>
+pub fn tiling::RowsIterMut<'a, T>::nth(&mut self, usize) -> core::option::Option<Self::Item>
 pub fn tiling::RowsIterMut<'a, T>::size_hint(&self) -> (usize, core::option::Option<usize>)
+pub fn tiling::Tile<'_, T>::home(&self) -> Self
 pub fn tiling::Tile<'a, T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn tiling::Tile<'a, T>::home(&self) -> Self
 pub fn tiling::Tile<'a, T>::new(&'a v_frame::frame::Frame<T>, tiling::TileRect) -> Self
 pub fn tiling::Tile<'a, T>::subregion(&self, tiling::Area) -> tiling::Tile<'_, T>
+pub fn tiling::TileBlocks<'_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::TileBlocks<'_>::index(&self, usize) -> &Self::Output
 pub fn tiling::TileBlocks<'_>::index(&self, context::TileBlockOffset) -> &Self::Output
 pub fn tiling::TileBlocks<'a>::above_left_of(&self, context::TileBlockOffset) -> &context::Block
 pub fn tiling::TileBlocks<'a>::above_of(&self, context::TileBlockOffset) -> &context::Block
-pub fn tiling::TileBlocks<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::TileBlocks<'a>::get_cdef(&self, context::TileSuperBlockOffset) -> u8
 pub fn tiling::TileBlocks<'a>::left_of(&self, context::TileBlockOffset) -> &context::Block
 pub fn tiling::TileBlocks<'a>::new(&'a context::FrameBlocks, usize, usize, usize, usize) -> Self
 pub fn tiling::TileBlocks<'a>::subregion(&mut self, usize, usize, usize, usize) -> tiling::TileBlocks<'_>
+pub fn tiling::TileBlocksMut<'_>::drop(&mut self)
+pub fn tiling::TileBlocksMut<'_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::TileBlocksMut<'_>::for_each<F>(&mut self, context::TileBlockOffset, prelude::BlockSize, F) where F: core::ops::function::Fn(&mut context::Block)
 pub fn tiling::TileBlocksMut<'_>::index(&self, usize) -> &Self::Output
 pub fn tiling::TileBlocksMut<'_>::index(&self, context::TileBlockOffset) -> &Self::Output
 pub fn tiling::TileBlocksMut<'_>::index_mut(&mut self, usize) -> &mut Self::Output
 pub fn tiling::TileBlocksMut<'_>::index_mut(&mut self, context::TileBlockOffset) -> &mut Self::Output
+pub fn tiling::TileBlocksMut<'_>::reborrow(&mut self) -> tiling::TileBlocksMut<'_>
 pub fn tiling::TileBlocksMut<'_>::set_block_size(&mut self, context::TileBlockOffset, prelude::BlockSize)
 pub fn tiling::TileBlocksMut<'_>::set_cdef(&mut self, context::TileSuperBlockOffset, u8)
 pub fn tiling::TileBlocksMut<'_>::set_mode(&mut self, context::TileBlockOffset, prelude::BlockSize, prelude::PredictionMode)
 pub fn tiling::TileBlocksMut<'_>::set_motion_vectors(&mut self, context::TileBlockOffset, prelude::BlockSize, [mc::MotionVector; 2])
+pub fn tiling::TileBlocksMut<'_>::set_palette_info(&mut self, context::TileBlockOffset, prelude::BlockSize, u8, &[u16; 8], u8, &[u16; 8])
 pub fn tiling::TileBlocksMut<'_>::set_ref_frames(&mut self, context::TileBlockOffset, prelude::BlockSize, [partition::RefType; 2])
 pub fn tiling::TileBlocksMut<'_>::set_segmentation_idx(&mut self, context::TileBlockOffset, prelude::BlockSize, u8)
 pub fn tiling::TileBlocksMut<'_>::set_skip(&mut self, context::TileBlockOffset, prelude::BlockSize, bool)
@@ -448,7 +455,6 @@ pub fn tiling::TileBlocksMut<'_>::set_tx_size(&mut self, context::TileBlockOffse
 pub fn tiling::TileBlocksMut<'_>::subregion_mut(&mut self, usize, usize, usize, usize) -> tiling::TileBlocksMut<'_>
 pub fn tiling::TileBlocksMut<'a>::above_left_of(&self, context::TileBlockOffset) -> &context::Block
 pub fn tiling::TileBlocksMut<'a>::above_of(&self, context::TileBlockOffset) -> &context::Block
-pub fn tiling::TileBlocksMut<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::TileBlocksMut<'a>::get_cdef(&self, context::TileSuperBlockOffset) -> u8
 pub fn tiling::TileBlocksMut<'a>::left_of(&self, context::TileBlockOffset) -> &context::Block
 pub fn tiling::TileBlocksMut<'a>::new(&'a mut context::FrameBlocks, usize, usize, usize, usize) -> Self
@@ -458,16 +464,17 @@ pub fn tiling::TileContextIterMut<'a, T>::size_hint(&self) -> (usize, core::opti
 pub fn tiling::TileMEStats<'_>::index(&self, usize) -> &Self::Output
 pub fn tiling::TileMEStats<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::TileMEStats<'a>::new(&'a me::FrameMEStats, usize, usize, usize, usize) -> Self
+pub fn tiling::TileMEStatsMut<'_>::drop(&mut self)
 pub fn tiling::TileMEStatsMut<'_>::index(&self, usize) -> &Self::Output
 pub fn tiling::TileMEStatsMut<'_>::index_mut(&mut self, usize) -> &mut Self::Output
 pub fn tiling::TileMEStatsMut<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::TileMEStatsMut<'a>::new(&'a mut me::FrameMEStats, usize, usize, usize, usize) -> Self
 pub fn tiling::TileMut<'_, T>::as_const(&self) -> tiling::Tile<'_, T>
+pub fn tiling::TileMut<'_, T>::home(&mut self) -> tiling::TileMut<'_, T>
 pub fn tiling::TileMut<'a, T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-pub fn tiling::TileMut<'a, T>::home(&self) -> Self
 pub fn tiling::TileMut<'a, T>::new(&'a mut v_frame::frame::Frame<T>, tiling::TileRect) -> Self
 pub fn tiling::TileMut<'a, T>::subregion(&self, tiling::Area) -> tiling::Tile<'_, T>
-pub fn tiling::TileRect::clone(&self) -> tiling::TileRect
+pub fn tiling::TileRect::clone(&self) -> Self
 pub fn tiling::TileRect::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::TileRect::to_frame_block_offset(&self, context::TileBlockOffset, usize, usize) -> context::PlaneBlockOffset
 pub fn tiling::TileRect::to_frame_super_block_offset(&self, context::TileSuperBlockOffset, usize, usize, usize) -> context::PlaneSuperBlockOffset
@@ -491,6 +498,7 @@ pub fn tiling::TileRestorationStateMut<'a>::new(&'a mut lrf::RestorationState, c
 pub fn tiling::TileRestorationUnits<'_>::index(&self, usize) -> &Self::Output
 pub fn tiling::TileRestorationUnits<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn tiling::TileRestorationUnits<'a>::new(&'a lrf::FrameRestorationUnits, usize, usize, usize, usize) -> Self
+pub fn tiling::TileRestorationUnitsMut<'_>::drop(&mut self)
 pub fn tiling::TileRestorationUnitsMut<'_>::index(&self, usize) -> &Self::Output
 pub fn tiling::TileRestorationUnitsMut<'_>::index_mut(&mut self, usize) -> &mut Self::Output
 pub fn tiling::TileRestorationUnitsMut<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -502,15 +510,18 @@ pub fn tiling::TileStateMut<'a, T>::new(&'a mut encoder::FrameState<T>, context:
 pub fn tiling::TileStateMut<'a, T>::tile_rect(&self) -> tiling::TileRect
 pub fn tiling::TileStateMut<'a, T>::to_frame_block_offset(&self, context::TileBlockOffset) -> context::PlaneBlockOffset
 pub fn tiling::TileStateMut<'a, T>::to_frame_super_block_offset(&self, context::TileSuperBlockOffset) -> context::PlaneSuperBlockOffset
-pub fn tiling::TilingInfo::clone(&self) -> tiling::TilingInfo
+pub fn tiling::TilingInfo::clone(&self) -> Self
 pub fn tiling::TilingInfo::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn tiling::TilingInfo::for_each_tile_mut<T, F>(&self, &mut encoder::FrameState<T>, &mut context::FrameBlocks, F) where T: v_frame::pixel::Pixel, F: core::ops::function::Fn(tiling::TileContextMut<'_, T>) + core::marker::Sync
 pub fn tiling::TilingInfo::from_target_tiles(usize, usize, usize, f64, usize, usize, bool) -> Self
+pub fn tiling::TilingInfo::par_map_tiles_mut<T, I, R, F>(&self, &mut encoder::FrameState<T>, &mut context::FrameBlocks, impl core::iter::traits::exact_size::ExactSizeIterator<Item = I>, F) -> alloc::vec::Vec<R> where T: v_frame::pixel::Pixel, I: core::marker::Send, R: core::marker::Send, F: core::ops::function::Fn(tiling::TileContextMut<'_, T>, I) -> R + core::marker::Sync
 pub fn tiling::TilingInfo::tile_iter_mut<'a, T: v_frame::pixel::Pixel>(&self, &'a mut encoder::FrameState<T>, &'a mut context::FrameBlocks) -> tiling::TileContextIterMut<'a, T>
 pub fn tiling::TilingInfo::tile_log2(usize, usize) -> core::option::Option<usize>
 pub fn tiling::VertWindows<'a, T>::next(&mut self) -> core::option::Option<Self::Item>
 pub fn tiling::VertWindows<'a, T>::nth(&mut self, usize) -> core::option::Option<Self::Item>
 pub fn tiling::VertWindows<'a, T>::size_hint(&self) -> (usize, core::option::Option<usize>)
 pub mod context
+pub mod fuzzing
 pub mod tiling
 pub static context::av1_nz_map_ctx_offset: [[[i8; 5]; 5]; 19]
 pub static context::av1_tx_ind: [[usize; 16]; 6]
@@ -545,6 +556,9 @@ pub struct context::SuperBlockOffset
 pub struct context::TXB_CTX
 pub struct context::TileBlockOffset(pub context::BlockOffset)
 pub struct context::TileSuperBlockOffset(pub context::SuperBlockOffset)
+pub struct fuzzing::ArbitraryConfig
+pub struct fuzzing::ArbitraryEncoder
+pub struct fuzzing::DecodeTestParameters<T: v_frame::pixel::Pixel>
 pub struct tiling::CodedBlockInfo
 pub struct tiling::HorzWindows<'a, T: v_frame::pixel::Pixel>
 pub struct tiling::MiTileState
@@ -592,8 +606,6 @@ pub type tiling::TileMEStatsMut<'_>::Output = [me::MEStats]
 pub type tiling::TileRestorationUnits<'_>::Output = [lrf::RestorationUnit]
 pub type tiling::TileRestorationUnitsMut<'_>::Output = [lrf::RestorationUnit]
 pub type tiling::VertWindows<'a, T>::Item = tiling::PlaneRegion<'a, T>
-pub unsafe fn tiling::PlaneRegion<'a, T>::from_slice_unsafe(&'a [T], &'a v_frame::plane::PlaneConfig, tiling::Rect) -> Self
-pub unsafe fn tiling::PlaneRegionMut<'a, T>::from_slice_unsafe(&'a mut [T], &'a v_frame::plane::PlaneConfig, tiling::Rect) -> Self
 pub use context::<<transform_unit::TxClass::*>>
 pub context::Block::bsize: prelude::BlockSize
 pub context::Block::cdef_index: u8
@@ -603,6 +615,10 @@ pub context::Block::mv: [mc::MotionVector; 2]
 pub context::Block::n4_h: u8
 pub context::Block::n4_w: u8
 pub context::Block::neighbors_ref_counts: [u8; 7]
+pub context::Block::pal_sz: u8
+pub context::Block::pal_sz_uv: u8
+pub context::Block::palette: [u16; 8]
+pub context::Block::palette_uv: [u16; 8]
 pub context::Block::partition: partition::PartitionType
 pub context::Block::ref_frames: [partition::RefType; 2]
 pub context::Block::segmentation_idx: u8
@@ -611,7 +627,7 @@ pub context::Block::txsize: transform::TxSize
 pub context::BlockContext::above_coeff_context: [[u8; 1024]; 3]
 pub context::BlockContext::above_partition_context: [u8; 512]
 pub context::BlockContext::above_tx_context: [u8; 1024]
-pub context::BlockContext::blocks: &'a mut tiling::TileBlocksMut<'a>
+pub context::BlockContext::blocks: tiling::TileBlocksMut<'a>
 pub context::BlockContext::cdef_coded: bool
 pub context::BlockContext::code_deltas: bool
 pub context::BlockContext::left_coeff_context: [[u8; 16]; 3]
@@ -635,6 +651,7 @@ pub context::CDFContext::compound_mode_cdf: [[u16; 8]; 8]
 pub context::CDFContext::dc_sign_cdf: [[[u16; 2]; 3]; 2]
 pub context::CDFContext::deblock_delta_cdf: [u16; 4]
 pub context::CDFContext::deblock_delta_multi_cdf: [[u16; 4]; 4]
+pub context::CDFContext::delta_q_cdf: [u16; 4]
 pub context::CDFContext::drl_cdfs: [[u16; 2]; 3]
 pub context::CDFContext::eob_extra_cdf: [[[[u16; 2]; 9]; 2]; 5]
 pub context::CDFContext::eob_flag_cdf1024: [[[u16; 11]; 2]; 2]
@@ -652,14 +669,19 @@ pub context::CDFContext::inter_tx_3_cdf: [[u16; 2]; 4]
 pub context::CDFContext::intra_inter_cdfs: [[u16; 2]; 4]
 pub context::CDFContext::intra_tx_1_cdf: [[[u16; 7]; 13]; 4]
 pub context::CDFContext::intra_tx_2_cdf: [[[u16; 5]; 13]; 4]
+pub context::CDFContext::intrabc_cdf: [u16; 2]
 pub context::CDFContext::kf_y_cdf: [[[u16; 13]; 5]; 5]
 pub context::CDFContext::lrf_sgrproj_cdf: [u16; 2]
 pub context::CDFContext::lrf_switchable_cdf: [u16; 3]
 pub context::CDFContext::lrf_wiener_cdf: [u16; 2]
 pub context::CDFContext::newmv_cdf: [[u16; 2]; 7]
 pub context::CDFContext::nmv_context: context::NMVContext
+pub context::CDFContext::palette_uv_color_index_cdf: [[[u16; 8]; 5]; 7]
 pub context::CDFContext::palette_uv_mode_cdfs: [[u16; 2]; 2]
+pub context::CDFContext::palette_uv_size_cdf: [[u16; 7]; 7]
+pub context::CDFContext::palette_y_color_index_cdf: [[[u16; 8]; 5]; 7]
 pub context::CDFContext::palette_y_mode_cdfs: [[[u16; 2]; 3]; 7]
+pub context::CDFContext::palette_y_size_cdf: [[u16; 7]; 7]
 pub context::CDFContext::partition_cdf: [[u16; 10]; 12]
 pub context::CDFContext::partition_w128_cdf: [[u16; 8]; 4]
 pub context::CDFContext::partition_w8_cdf: [[u16; 4]; 4]
@@ -795,13 +817,18 @@ pub tiling::TileStateMut::input_qres: &'a v_frame::plane::Plane<T>
 pub tiling::TileStateMut::input_tile: tiling::Tile<'a, T>
 pub tiling::TileStateMut::integral_buffer: lrf::IntegralImageBuffer
 pub tiling::TileStateMut::inter_compound_buffers: predict::InterCompoundBuffers
+pub tiling::TileStateMut::intrabc_hash: core::option::Option<alloc::boxed::Box<intrabc_hash::IntrabcHashTable>>
+pub tiling::TileStateMut::last_qidx: u8
 pub tiling::TileStateMut::me_stats: alloc::vec::Vec<tiling::TileMEStatsMut<'a>>
 pub tiling::TileStateMut::mi_height: usize
 pub tiling::TileStateMut::mi_width: usize
 pub tiling::TileStateMut::qc: quantize::QuantizationContext
+pub tiling::TileStateMut::qm_ratio_u: u64
+pub tiling::TileStateMut::qm_ratio_w: u64
 pub tiling::TileStateMut::rec: tiling::TileMut<'a, T>
 pub tiling::TileStateMut::restoration: tiling::TileRestorationStateMut<'a>
 pub tiling::TileStateMut::sb_height: usize
+pub tiling::TileStateMut::sb_qindex: u8
 pub tiling::TileStateMut::sb_size_log2: usize
 pub tiling::TileStateMut::sb_width: usize
 pub tiling::TileStateMut::sbo: context::PlaneSuperBlockOffset
@@ -822,7 +849,7 @@ pub tiling::TilingInfo::tile_height_sb: usize
 pub tiling::TilingInfo::tile_rows_log2: usize
 pub tiling::TilingInfo::tile_width_sb: usize
 
-## trait impls (90 types)
+## trait impls (94 types)
 
 config::CpuFeatureLevel: TrivialClone
 context::Block: Clone, Copy, Default, TrivialClone
@@ -846,9 +873,13 @@ context::SuperBlockOffset: Add, Clone, Copy, Debug, Eq, PartialEq, TrivialClone
 context::TileBlockOffset: Clone, Copy, Debug, Default, Eq, PartialEq, TrivialClone
 context::TileSuperBlockOffset: Add, Clone, Copy, Debug, Eq, PartialEq, TrivialClone
 context::TxClass: Clone, Copy, Eq, PartialEq, TrivialClone
+fuzzing::ArbitraryConfig: Debug, arbitrary::Arbitrary<'_>
+fuzzing::ArbitraryEncoder: Debug, arbitrary::Arbitrary<'_>
+fuzzing::DecodeTestParameters<T>: Debug, arbitrary::Arbitrary<'_>
 prelude::BlockSize: TrivialClone
 prelude::ChromaSamplePosition: TrivialClone
 prelude::ChromaticityPoint: TrivialClone
+prelude::CoeffRdStack: TrivialClone
 prelude::ColorDescription: TrivialClone
 prelude::ColorPrimaries: TrivialClone
 prelude::ContentLight: TrivialClone
@@ -859,6 +890,7 @@ prelude::InvalidConfig: TrivialClone
 prelude::MasteringDisplay: TrivialClone
 prelude::MatrixCoefficients: TrivialClone
 prelude::MotionSpeedSettings: TrivialClone
+prelude::PaletteMode: TrivialClone
 prelude::PartitionRange: TrivialClone
 prelude::PartitionSpeedSettings: TrivialClone
 prelude::PixelRange: TrivialClone
@@ -871,6 +903,7 @@ prelude::SceneDetectionSpeed: TrivialClone
 prelude::SegmentationLevel: TrivialClone
 prelude::Sequence: TrivialClone
 prelude::SpeedSettings: TrivialClone
+prelude::TopdownPartitionPrune: TrivialClone
 prelude::TransferCharacteristics: TrivialClone
 prelude::TransformSpeedSettings: TrivialClone
 prelude::Tune: TrivialClone
@@ -882,7 +915,7 @@ tiling::HorzWindows<'a, T>: Iterator
 tiling::MiTileState: Clone, Debug, Index<usize>, IndexMut<usize>
 tiling::PlaneRegion<'_, T>: Index<usize>
 tiling::PlaneRegion<'a, T>: Debug
-tiling::PlaneRegionMut<'_, T>: Index<usize>, IndexMut<usize>
+tiling::PlaneRegionMut<'_, T>: Drop, Index<usize>, IndexMut<usize>
 tiling::PlaneRegionMut<'a, T>: Debug
 tiling::Rect: Clone, Copy, Debug, Default, Eq, From<tiling::TileRect>, PartialEq, TrivialClone
 tiling::RowsIter<'_, T>: ExactSizeIterator, FusedIterator
@@ -890,15 +923,13 @@ tiling::RowsIter<'a, T>: Iterator
 tiling::RowsIterMut<'_, T>: ExactSizeIterator, FusedIterator
 tiling::RowsIterMut<'a, T>: Iterator
 tiling::Tile<'a, T>: Debug
-tiling::TileBlocks<'_>: Index<context::TileBlockOffset>, Index<usize>
-tiling::TileBlocks<'a>: Debug
-tiling::TileBlocksMut<'_>: Index<context::TileBlockOffset>, Index<usize>, IndexMut<context::TileBlockOffset>, IndexMut<usize>
-tiling::TileBlocksMut<'a>: Debug
+tiling::TileBlocks<'_>: Debug, Index<context::TileBlockOffset>, Index<usize>
+tiling::TileBlocksMut<'_>: Debug, Drop, Index<context::TileBlockOffset>, Index<usize>, IndexMut<context::TileBlockOffset>, IndexMut<usize>
 tiling::TileContextIterMut<'_, T>: ExactSizeIterator, FusedIterator
 tiling::TileContextIterMut<'a, T>: Iterator
 tiling::TileMEStats<'_>: Index<usize>
 tiling::TileMEStats<'a>: Debug
-tiling::TileMEStatsMut<'_>: Index<usize>, IndexMut<usize>
+tiling::TileMEStatsMut<'_>: Drop, Index<usize>, IndexMut<usize>
 tiling::TileMEStatsMut<'a>: Debug
 tiling::TileMut<'a, T>: Debug
 tiling::TileRect: Clone, Copy, Debug, TrivialClone
@@ -908,7 +939,7 @@ tiling::TileRestorationState<'a>: Debug
 tiling::TileRestorationStateMut<'a>: Debug
 tiling::TileRestorationUnits<'_>: Index<usize>
 tiling::TileRestorationUnits<'a>: Debug
-tiling::TileRestorationUnitsMut<'_>: Index<usize>, IndexMut<usize>
+tiling::TileRestorationUnitsMut<'_>: Drop, Index<usize>, IndexMut<usize>
 tiling::TileRestorationUnitsMut<'a>: Debug
 tiling::TileStateMut<'a, T>: Debug
 tiling::TilingInfo: Clone, Copy, Debug, TrivialClone
@@ -917,33 +948,27 @@ tiling::VertWindows<'a, T>: Iterator
 
 ## auto traits
 
-31 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+32 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 context::BlockContext<'a>: !UnwindSafe
+context::CDFOffset<CDF_LEN>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 context::ContextWriter<'a>: !UnwindSafe
-tiling::HorzWindows<'a, T>: !RefUnwindSafe !Send !Sync !UnwindSafe
-tiling::PlaneRegion<'_, T>: !Freeze !RefUnwindSafe !Unpin !UnwindSafe
-tiling::PlaneRegion<'a, T>: !RefUnwindSafe !Send !Sync !UnwindSafe
-tiling::PlaneRegionMut<'_, T>: !Freeze !RefUnwindSafe !Unpin !UnwindSafe
-tiling::PlaneRegionMut<'a, T>: !RefUnwindSafe !Send !Sync !UnwindSafe
-tiling::RowsIter<'a, T>: !RefUnwindSafe !Send !Sync !UnwindSafe
-tiling::RowsIterMut<'a, T>: !RefUnwindSafe !Send !Sync !UnwindSafe
-tiling::Tile<'a, T>: !RefUnwindSafe !UnwindSafe
-tiling::TileBlocks<'_>: !Freeze !RefUnwindSafe !Unpin !UnwindSafe
-tiling::TileBlocks<'a>: !Send !Sync
-tiling::TileBlocksMut<'_>: !Freeze !RefUnwindSafe !Unpin !UnwindSafe
-tiling::TileBlocksMut<'a>: !Send !Sync !UnwindSafe
-tiling::TileContextIterMut<'a, T>: !RefUnwindSafe !Send !Sync !UnwindSafe
-tiling::TileContextMut<'a, T>: !RefUnwindSafe !UnwindSafe
-tiling::TileMEStats<'_>: !Freeze !RefUnwindSafe !Unpin !UnwindSafe
-tiling::TileMEStats<'a>: !Send !Sync
-tiling::TileMEStatsMut<'_>: !Freeze !RefUnwindSafe !Unpin !UnwindSafe
-tiling::TileMEStatsMut<'a>: !Send !Sync !UnwindSafe
-tiling::TileMut<'a, T>: !RefUnwindSafe !UnwindSafe
+context::FrameBlocks: !RefUnwindSafe !UnwindSafe
+fuzzing::ArbitraryConfig: !RefUnwindSafe !UnwindSafe
+fuzzing::ArbitraryEncoder: !RefUnwindSafe !UnwindSafe
+fuzzing::DecodeTestParameters<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+tiling::HorzWindows<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+tiling::PlaneRegion<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+tiling::PlaneRegionMut<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+tiling::RowsIter<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+tiling::RowsIterMut<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+tiling::Tile<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+tiling::TileBlocksMut<'a>: !UnwindSafe
+tiling::TileContextIterMut<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+tiling::TileContextMut<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+tiling::TileMEStatsMut<'a>: !UnwindSafe
+tiling::TileMut<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 tiling::TileRestorationPlaneMut<'a>: !UnwindSafe
 tiling::TileRestorationStateMut<'a>: !UnwindSafe
-tiling::TileRestorationUnits<'_>: !Freeze !RefUnwindSafe !Unpin !UnwindSafe
-tiling::TileRestorationUnits<'a>: !Send !Sync
-tiling::TileRestorationUnitsMut<'_>: !Freeze !RefUnwindSafe !Unpin !UnwindSafe
-tiling::TileRestorationUnitsMut<'a>: !Send !Sync !UnwindSafe
-tiling::TileStateMut<'a, T>: !RefUnwindSafe !UnwindSafe
-tiling::VertWindows<'a, T>: !RefUnwindSafe !Send !Sync !UnwindSafe
+tiling::TileRestorationUnitsMut<'a>: !UnwindSafe
+tiling::TileStateMut<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
+tiling::VertWindows<'a, T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

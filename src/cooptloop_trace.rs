@@ -2,10 +2,10 @@
 //!
 //! Two layers, one stream:
 //!
-//! - **Currency rows** (`row` 0/1): one per [`crate::rdo::compute_rd_cost`]
+//! - **Currency rows** (`row` 0/1): one per `crate::rdo::compute_rd_cost`
 //!   (plain / ssim-rdmult-scaled) evaluation — the (lambda, rate, distortion,
 //!   cost) every RD decision weighs.
-//! - **Decision rows** (`row` 2): one per [`crate::rdo::rdo_mode_decision`]
+//! - **Decision rows** (`row` 2): one per `crate::rdo::rdo_mode_decision`
 //!   return — the block's chosen mode/tx/skip and final `rd_cost`.
 //!
 //! A thread-local **block scope** stamps every row with `(block_seq, bo, bsize)`:
@@ -23,8 +23,9 @@
 //!
 //! Memory: records accumulate in RAM (~64 B each; a busy 1 MP encode can emit
 //! tens of millions). `COOPTLOOP_TRACE_CAP` (env, rows) bounds the buffer;
-//! excess rows are counted in [`dropped`] — never silently truncated. Call
-//! [`clear`] between encodes so one trace maps to one encode.
+//! excess rows are counted in [`crate::cooptloop_trace::dropped`] — never
+//! silently truncated. Call [`crate::cooptloop_trace::clear`] between encodes so
+//! one trace maps to one encode.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};

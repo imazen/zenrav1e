@@ -295,6 +295,7 @@ exclude = ["apidoc"]
 
 [package.metadata.docs.rs]
 no-default-features = true
+features = ["threading", "stop", "serialize"]
 
 [lints.clippy]
 doc_link_with_quotes = "warn"

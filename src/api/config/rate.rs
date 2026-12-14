@@ -15,7 +15,7 @@ use crate::rate::*;
 /// Rate control errors.
 ///
 /// Returned wrapped in a [`whereat`] [`At`] (`At<Error>`) by
-/// [`RateControlSummary::from_slice`] / [`RateControlConfig::from_summary_slice`]:
+/// `RateControlSummary::from_slice` / [`RateControlConfig::from_summary_slice`]:
 /// unlike [`InvalidConfig`](crate::prelude::InvalidConfig) (self-describing
 /// config validation), a corrupt-summary failure originates deep in the binary
 /// deserializer, so the trace points at the parse site that rejected the blob.

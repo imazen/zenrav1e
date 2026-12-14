@@ -1322,6 +1322,7 @@ mod scenechange_tests {
       frame_type_override,
       opaque,
       t35_metadata: Box::new([]),
+      frame_hints: None,
     };
 
     let _ = ctx.send_frame((input, fp));
@@ -1376,7 +1377,12 @@ mod scenechange_tests {
       data: Box::new(*b"AYAYA"),
     }]);
 
-    let fp = FrameParameters { frame_type_override, opaque, t35_metadata };
+    let fp = FrameParameters {
+      frame_type_override,
+      opaque,
+      t35_metadata,
+      frame_hints: None,
+    };
 
     let _ = ctx.send_frame((input, fp));
   }

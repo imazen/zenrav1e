@@ -18,11 +18,13 @@
 
 zenrav1e is an AV1 encoder tuned for still and animated AVIF images — an Imazen
 fork of [rav1e](https://github.com/xiph/rav1e) that adds frequency-dependent
-quantization matrices (~10% BD-rate), recursive filter-intra prediction, opt-in
-trellis RDOQ, and a mathematically-lossless mode, all additive on top of the
-battle-tested upstream encoder. The library default is **pure Rust and
-toolchain-free** (no NASM/C needed); the x86_64 SIMD assembly is one feature
-flag away. Rust 2024 edition, dual-licensed AGPL-3.0 / commercial.
+quantization matrices (~10% BD-rate), recursive filter-intra prediction,
+`Tune::Ssimulacra2`, screen-content palette & intraBC modes, opt-in trellis
+RDOQ, and a mathematically-lossless mode, all additive on top of the
+battle-tested upstream encoder. The library default is **100% safe, pure Rust**
+(`#![forbid(unsafe_code)]`, toolchain-free — no NASM/C needed); optional
+x86_64 and aarch64 SIMD assembly is one feature flag away. Rust 2024 edition
+(MSRV 1.89), dual-licensed AGPL-3.0 / commercial.
 
 ## Quick start
 
@@ -34,10 +36,11 @@ you. Use the raw API below only when you need direct control over the encoder.
 
 ```toml
 [dependencies]
-# Pure-Rust default (no NASM/C toolchain). The default feature is `threading`.
+# Safe, pure-Rust default (#![forbid(unsafe_code)], no NASM/C toolchain).
+# Default feature is `threading`.
 zenrav1e = "0.2.0"
 
-# For the x86_64 SIMD assembly kernels (needs NASM 2.14+ at build time):
+# With SIMD assembly kernels (NASM 2.15+ on x86_64, C assembler on aarch64):
 # zenrav1e = { version = "0.2.0", features = ["asm"] }
 ```
 
@@ -67,6 +70,7 @@ fn encode_still(
     enc.speed_settings = SpeedSettings::from_preset(6);
     enc.enable_qm = true;                          // quantization matrices (~10% BD-rate)
 
+    let width = enc.width;
     let cfg = Config::new().with_encoder_config(enc);
     let mut ctx: Context<u8> = cfg.new_context()?;
 
@@ -81,7 +85,7 @@ fn encode_still(
     for (plane, src) in frame.planes.iter_mut().zip(planes) {
         // Chroma planes are subsampled by `xdec`/`ydec` for 4:2:0, so derive
         // each plane's row width from its own decimation factor.
-        let plane_width = (enc.width + (1 << plane.cfg.xdec) - 1) >> plane.cfg.xdec;
+        let plane_width = (width + (1 << plane.cfg.xdec) - 1) >> plane.cfg.xdec;
         plane.copy_from_raw_u8(src, plane_width, 1);
     }
 
@@ -117,13 +121,17 @@ smaller and lower quality** — the opposite direction from a "quality %" dial.
 feature below); `255` is the most aggressive. For perceptual quality targeting,
 the `ravif`/`zenavif` layers map a friendlier quality scale onto this q-index.
 
-### Cooperative cancellation
+### Cooperative cancellation & progress
 
 The `stop` feature (`features = ["stop"]`) lets a watchdog or request-deadline
-thread abort an in-progress encode. Pass any [`enough::Stop`][enough] token to
-`Context::set_stop`; it is checked once per superblock. The simplest
-constructible token is `almost_enough::Stopper` (`cargo add almost-enough`) —
-`#[derive(Clone)]`, and all clones share one cancellation flag:
+thread abort an in-progress encode and optionally observe cumulative encode
+progress.
+
+- **Cancellation only (`enough::Stop`):** Pass any [`enough::Stop`][enough] token
+  to `Context::set_stop`; it is checked inside the partition walk and at every
+  superblock. The simplest constructible token is `almost_enough::Stopper`
+  (`cargo add almost-enough`) — `#[derive(Clone)]`, and all clones share one
+  cancellation flag:
 
 ```rust
 use std::sync::Arc;
@@ -138,15 +146,26 @@ ctx.set_stop(Arc::new(stopper.clone()));
 
 // From a deadline/watchdog thread (or on client disconnect):
 stopper.cancel();
-// `send_frame` / `receive_packet` then return `Err(EncoderStatus::Cancelled)`.
+// `receive_packet()` then returns `Err(EncoderStatus::Cancelled)`.
 
 // To clear cancellation again, restore the no-op token:
 ctx.set_stop(Arc::new(zenrav1e::Unstoppable));
 ```
 
-`zenrav1e` re-exports `Stop`, `StopReason`, and `Unstoppable` from [`enough`][enough]
-so you can name them without a direct dependency; the concrete `Stopper` token
-lives in the companion `almost-enough` crate.
+- **Cancellation + progress (`how-far`):** Pass an owned [`how_far::SharedPulse`][how-far]
+  to `Context::set_pulse`, or share a borrowed `&dyn how_far::Pulse` with
+  `Context::share_pulse` (returns `Result<(), PlanError>`, returning
+  `Err(PlanError::NotShareable)` for borrowed/scoped pulses that cannot be
+  upgraded to `SharedPulse` — use `set_pulse` with an owned `SharedPulse`
+  instead). Completed superblocks and frame-packaging steps advance the pulse
+  cumulatively across frames, and `set_pulse` / `share_pulse` replace any
+  control installed by `set_stop` (and vice versa). Call
+  `ctx.set_pulse(zenrav1e::SharedPulse::default())` to clear.
+
+`zenrav1e` re-exports `Stop`, `StopReason`, and `Unstoppable` from
+[`enough`][enough] and `PlanError`, `Pulse`, and `SharedPulse` from
+[`how-far`][how-far] so you can name them without direct dependencies; concrete
+implementations live in `almost-enough` and `how-far-along`.
 
 ## Fork of rav1e
 
@@ -160,39 +179,54 @@ encoding capability is preserved.
   recommended on.
 - **Filter-intra prediction** — 5 recursive filter modes, auto-enabled at
   speed ≤ 6.
-- **`Tune::StillImage`** — a tuning preset for photographic content (perceptual
-  distortion with activity masking).
+- **`Tune::Ssimulacra2` & `Tune::StillImage`** — still-image tuning presets.
+  `Tune::Ssimulacra2` combines SSIMULACRA2 QM curves, chroma delta-q, QM-weighted
+  RD distortion, per-superblock Variance Boost `delta_q`, and a loop-filter
+  sharpness schedule.
+- **Screen-content tools** — luma + joint chroma (UV) AV1 palette search
+  (`SpeedSettings.prediction.palette`: `PaletteMode::{Off, Auto, Always}`) and
+  intra block copy (`intrabc` + hash-based exact-match search `intrabc_hash`).
 - **Lossless mode** — mathematically lossless encoding via `quantizer = 0`.
 - **Trellis RDOQ** (`enable_trellis`, opt-in) — multi-level Viterbi coefficient
   optimization; −0.94% mean BD-rate(Y) on a 38-image photo corpus
   (regression-free across photo classes) at ~+72% encode time. Off by default
   because it mainly helps photographic content.
+- **External per-superblock hints** (`FrameParameters::frame_hints`, `FrameHints::sb_q_scale`) —
+  inject per-SB AC quantizer scales for two-pass perceptual guidance.
 - **Variance-adaptive quantization** (`enable_vaq`, `vaq_strength`) and
   **segment boost** (`seg_boost`) — experimental knobs, off by default (see the
   benchmarks for why they didn't make the default config).
-- **Cooperative cancellation** — `enough::Stop` support behind the `stop` feature.
+- **Cooperative cancellation & progress** — `enough::Stop` (`set_stop`) and
+  `how_far::Pulse` (`set_pulse`, `share_pulse`) behind the `stop` feature.
 
 ### Modernization
 
 - Rust 2024 edition (MSRV 1.89).
+- **`#![forbid(unsafe_code)]` in the pure-Rust default build.** All core
+  encoder, tiling, context, prediction, transform, quantization, RDO, CDEF, and
+  LRF paths are 100% safe Rust unless `asm`, `capi`, `binaries`, `decode_test`,
+  or `decode_test_dav1d` is enabled.
 - **Pure-Rust, toolchain-free default.** The default feature set is `threading`
-  only; `asm` (NASM SIMD), `scenechange`, and `signal_support` moved to the
-  `binaries` feature, so library consumers need no C/NASM toolchain by default.
+  only (`maybe-rayon`); `asm` (x86_64 NASM + aarch64 GAS SIMD), `scenechange`,
+  and `signal_support` moved to the `binaries` feature, so library consumers need
+  no C/NASM toolchain by default.
+- **WASM-ready** — optional `wasm` feature (`wasm-bindgen`), safe pure-Rust
+  core, and `Mutex<u64>` fallback when 64-bit atomics are unavailable.
 - `safe_unaligned_simd` for safe SIMD load/store in entropy coding (under `asm`).
 
 ## Building
 
 ```bash
-# Pure Rust (no asm) — the default; primary development target
+# Safe pure Rust (no asm) — the default; primary development target
 cargo check
 cargo test
 
-# With x86_64 asm SIMD kernels (requires NASM 2.14.02+)
+# With x86_64 / aarch64 asm SIMD kernels (NASM 2.15+ on x86_64, C compiler on aarch64)
 cargo check --features asm
 ```
 
-Requires Rust 1.89+. The `asm` feature needs [NASM](https://nasm.us/) 2.14.02+
-on x86_64.
+Requires Rust 1.89+. On x86_64, the `asm` feature needs [NASM](https://nasm.us/)
+2.15+; on aarch64, it uses the system C assembler (excluding MSVC ARM64).
 
 <!-- crates.io:skip-start -->
 ## Benchmarks

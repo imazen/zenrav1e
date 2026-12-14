@@ -37,6 +37,10 @@ impl ToError for std::num::ParseIntError {
 }
 
 impl ToError for std::io::Error {}
+#[cfg(feature = "serialize")]
+impl ToError for toml::de::Error {}
+#[cfg(feature = "serialize")]
+impl ToError for toml::ser::Error {}
 // Config validation returns a bare, self-describing `InvalidConfig`; the
 // per-frame `EncoderStatus` is likewise bare. The summary-parsing
 // `RateControlError` is whereat-traced (`At<…>`) — its `Display` renders the
