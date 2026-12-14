@@ -17,11 +17,12 @@ where
   i64: TryInto<T>,
   <i64 as std::convert::TryInto<T>>::Error: std::fmt::Debug,
 {
+  assert!(!data.is_empty());
   let mut low = [0; K];
   for (i, val) in low.iter_mut().enumerate() {
     *val = (i * (data.len() - 1)) / (K - 1);
   }
-  let mut means = low.map(|i| unsafe { *data.get_unchecked(i) });
+  let mut means = low.map(|i| data[i]);
   let mut high = low;
   let mut sum = [0i64; K];
   high[K - 1] = data.len();
@@ -31,15 +32,11 @@ where
   let limit = 2 * (usize::BITS - data.len().leading_zeros());
   for _ in 0..limit {
     for (i, (threshold, (low, high))) in (means.iter().skip(1).zip(&means))
-      .map(|(&c1, &c2)| unsafe {
-        ((c1.into() + c2.into() + 1) >> 1).try_into().unwrap_unchecked()
-      })
+      .map(|(&c1, &c2)| ((c1.into() + c2.into() + 1) >> 1).try_into().unwrap())
       .zip(low.iter_mut().skip(1).zip(&mut high))
       .enumerate()
     {
-      unsafe {
-        scan(high, low, sum.get_unchecked_mut(i..=i + 1), data, threshold);
-      }
+      scan(high, low, &mut sum[i..=i + 1], data, threshold);
     }
     let mut changed = false;
     for (((m, sum), high), low) in
@@ -49,11 +46,8 @@ where
       if count == 0 {
         continue;
       }
-      let new_mean = unsafe {
-        ((sum + (count >> 1)).saturating_div(count))
-          .try_into()
-          .unwrap_unchecked()
-      };
+      let new_mean =
+        ((sum + (count >> 1)).saturating_div(count)).try_into().unwrap();
       changed |= *m != new_mean;
       *m = new_mean;
     }
@@ -66,7 +60,7 @@ where
 }
 
 #[inline(never)]
-unsafe fn scan<T>(
+fn scan<T>(
   high: &mut usize, low: &mut usize, sum: &mut [i64], data: &[T], t: T,
 ) where
   T: Copy,
@@ -74,33 +68,32 @@ unsafe fn scan<T>(
   T: PartialEq,
   T: PartialOrd,
 {
-  unsafe {
-    let mut n = *high;
-    let mut s = *sum.get_unchecked(0);
-    for &d in data.get_unchecked(..n).iter().rev().take_while(|&d| *d > t) {
-      s -= d.into();
-      n -= 1;
-    }
-    for &d in data.get_unchecked(n..).iter().take_while(|&d| *d <= t) {
-      s += d.into();
-      n += 1;
-    }
-    *high = n;
-    *sum.get_unchecked_mut(0) = s;
-
-    let mut n = *low;
-    let mut s = *sum.get_unchecked(1);
-    for &d in data.get_unchecked(n..).iter().take_while(|&d| *d < t) {
-      s -= d.into();
-      n += 1;
-    }
-    for &d in data.get_unchecked(..n).iter().rev().take_while(|&d| *d >= t) {
-      s += d.into();
-      n -= 1;
-    }
-    *low = n;
-    *sum.get_unchecked_mut(1) = s;
+  let sum: &mut [i64; 2] = sum.try_into().unwrap();
+  let mut n = *high;
+  let mut s = sum[0];
+  for &d in data[..n].iter().rev().take_while(|&d| *d > t) {
+    s -= d.into();
+    n -= 1;
   }
+  for &d in data[n..].iter().take_while(|&d| *d <= t) {
+    s += d.into();
+    n += 1;
+  }
+  *high = n;
+  sum[0] = s;
+
+  let mut n = *low;
+  let mut s = sum[1];
+  for &d in data[n..].iter().take_while(|&d| *d < t) {
+    s -= d.into();
+    n += 1;
+  }
+  for &d in data[..n].iter().rev().take_while(|&d| *d >= t) {
+    s += d.into();
+    n -= 1;
+  }
+  *low = n;
+  sum[1] = s;
 }
 
 #[cfg(test)]

@@ -1692,13 +1692,20 @@ pub(crate) mod rust {
         );
       }
       txfm_fn(&temp_in, &mut temp_out, range);
-      for (temp, out) in temp_out
-        .iter()
-        .zip(output.rows_iter_mut().map(|row| &mut row[c]).take(height))
+      for (temp, dst) in
+        temp_out[..height].iter().zip(buffer[c..].iter_mut().step_by(width))
       {
+        *dst = *temp;
+      }
+    }
+    let max_val = (1 << bd) - 1;
+    for (row_buf, out_row) in
+      buffer.chunks_exact(width).zip(output.rows_iter_mut())
+    {
+      for (&temp, out) in row_buf.iter().zip(out_row[..width].iter_mut()) {
         let v: i32 = (*out).as_();
-        let r = if lossless { *temp } else { round_shift(*temp, 4) };
-        let v = clamp(v + r, 0, (1 << bd) - 1);
+        let r = if lossless { temp } else { round_shift(temp, 4) };
+        let v = clamp(v + r, 0, max_val);
         *out = T::cast_from(v);
       }
     }

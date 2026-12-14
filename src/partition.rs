@@ -22,9 +22,6 @@ use crate::transform::TxSize;
 use crate::util::*;
 use thiserror::Error;
 
-use std::mem::MaybeUninit;
-use std::mem::transmute;
-
 // LAST_FRAME through ALTREF_FRAME correspond to slots 0-6.
 #[derive(PartialEq, Eq, PartialOrd, Copy, Clone, Debug)]
 pub enum RefType {
@@ -641,7 +638,7 @@ fn supersample_chroma_bsize(
   }
 }
 
-type IntraEdgeBuffer<T> = Aligned<[MaybeUninit<T>; 4 * MAX_TX_SIZE + 1]>;
+type IntraEdgeBuffer<T> = Aligned<[T; 4 * MAX_TX_SIZE + 1]>;
 
 #[cfg(any(test, feature = "bench"))]
 type IntraEdgeMock<T> = Aligned<[T; 4 * MAX_TX_SIZE + 1]>;
@@ -652,12 +649,9 @@ impl<'a, T: Pixel> IntraEdge<'a, T> {
   fn new(
     edge_buf: &'a mut IntraEdgeBuffer<T>, init_left: usize, init_above: usize,
   ) -> Self {
-    // SAFETY: Initialized in `get_intra_edges`.
-    let left = unsafe {
-      let begin_left = 2 * MAX_TX_SIZE - init_left;
-      let end_above = 2 * MAX_TX_SIZE + 1 + init_above;
-      slice_assume_init_mut(&mut edge_buf.data[begin_left..end_above])
-    };
+    let begin_left = 2 * MAX_TX_SIZE - init_left;
+    let end_above = 2 * MAX_TX_SIZE + 1 + init_above;
+    let left = &edge_buf.data[begin_left..end_above];
     let (left, top_left) = left.split_at(init_left);
     let (top_left, above) = top_left.split_at(1);
     Self(left, top_left, above)
@@ -790,19 +784,17 @@ pub fn get_intra_edges<'a, T: Pixel>(
       if x != 0 {
         for i in 0..txh {
           debug_assert!(y + i < rect_h);
-          left[2 * MAX_TX_SIZE - 1 - i].write(dst[y + i][x - 1]);
+          left[2 * MAX_TX_SIZE - 1 - i] = dst[y + i][x - 1];
         }
         if txh < tx_size.height() {
           let val = dst[y + txh - 1][x - 1];
           for i in txh..tx_size.height() {
-            left[2 * MAX_TX_SIZE - 1 - i].write(val);
+            left[2 * MAX_TX_SIZE - 1 - i] = val;
           }
         }
       } else {
         let val = if y != 0 { dst[y - 1][0] } else { T::cast_from(base + 1) };
-        for v in left[2 * MAX_TX_SIZE - tx_size.height()..].iter_mut() {
-          v.write(val);
-        }
+        left[2 * MAX_TX_SIZE - tx_size.height()..].fill(val);
       }
       init_left += tx_size.height();
     }
@@ -815,23 +807,14 @@ pub fn get_intra_edges<'a, T: Pixel>(
         tx_size.width()
       };
       if y != 0 {
-        above[..txw].copy_from_slice(
-          // SAFETY: &[T] and &[MaybeUninit<T>] have the same layout
-          unsafe {
-            transmute::<&[T], &[MaybeUninit<T>]>(&dst[y - 1][x..x + txw])
-          },
-        );
+        above[..txw].copy_from_slice(&dst[y - 1][x..x + txw]);
         if txw < tx_size.width() {
           let val = dst[y - 1][x + txw - 1];
-          for i in txw..tx_size.width() {
-            above[i].write(val);
-          }
+          above[txw..tx_size.width()].fill(val);
         }
       } else {
         let val = if x != 0 { dst[0][x - 1] } else { T::cast_from(base - 1) };
-        for v in above[..tx_size.width()].iter_mut() {
-          v.write(val);
-        }
+        above[..tx_size.width()].fill(val);
       }
       init_above += tx_size.width();
     }
@@ -880,29 +863,18 @@ pub fn get_intra_edges<'a, T: Pixel>(
         0
       };
       if num_avail > 0 {
-        above[tx_size.width()..][..num_avail].copy_from_slice(
-          // SAFETY: &[T] and &[MaybeUninit<T>] have the same layout
-          unsafe {
-            transmute::<&[T], &[MaybeUninit<T>]>(
-              &dst[y - 1][x + tx_size.width()..][..num_avail],
-            )
-          },
-        );
+        above[tx_size.width()..][..num_avail]
+          .copy_from_slice(&dst[y - 1][x + tx_size.width()..][..num_avail]);
       }
       if num_avail < tx_size.height() {
         let val = above[tx_size.width() + num_avail - 1];
-        for v in above
-          [tx_size.width() + num_avail..tx_size.width() + tx_size.height()]
-          .iter_mut()
-        {
-          *v = val;
-        }
+        above[tx_size.width() + num_avail..tx_size.width() + tx_size.height()]
+          .fill(val);
       }
       init_above += tx_size.height();
     }
 
-    // SAFETY: The blocks above have initialized the first `init_above` items.
-    let above = unsafe { slice_assume_init_mut(&mut above[..init_above]) };
+    let above = &mut above[..init_above];
 
     // Needs bottom left
     if needs_bottomleft {
@@ -927,46 +899,40 @@ pub fn get_intra_edges<'a, T: Pixel>(
       };
       if num_avail > 0 {
         for i in 0..num_avail {
-          left[2 * MAX_TX_SIZE - tx_size.height() - 1 - i]
-            .write(dst[y + tx_size.height() + i][x - 1]);
+          left[2 * MAX_TX_SIZE - tx_size.height() - 1 - i] =
+            dst[y + tx_size.height() + i][x - 1];
         }
       }
       if num_avail < tx_size.width() {
         let val = left[2 * MAX_TX_SIZE - tx_size.height() - num_avail];
-        for v in left[(2 * MAX_TX_SIZE - tx_size.height() - tx_size.width())
+        left[(2 * MAX_TX_SIZE - tx_size.height() - tx_size.width())
           ..(2 * MAX_TX_SIZE - tx_size.height() - num_avail)]
-          .iter_mut()
-        {
-          *v = val;
-        }
+          .fill(val);
       }
       init_left += tx_size.width();
     }
 
-    // SAFETY: The blocks above have initialized last `init_left` items.
-    let left = unsafe {
-      slice_assume_init_mut(&mut left[2 * MAX_TX_SIZE - init_left..])
-    };
+    let left = &mut left[2 * MAX_TX_SIZE - init_left..];
 
     // Needs top-left
     if needs_topleft {
-      let top_left = top_left[0].write(match (x, y) {
+      top_left[0] = match (x, y) {
         (0, 0) => T::cast_from(base),
         (_, 0) => dst[0][x - 1],
         (0, _) => dst[y - 1][0],
         _ => dst[y - 1][x - 1],
-      });
+      };
 
       let (w, h) = (tx_size.width(), tx_size.height());
       if needs_topleft_filter && w + h >= 24 {
         let (l, a, tl): (u32, u32, u32) =
-          (left[left.len() - 1].into(), above[0].into(), (*top_left).into());
+          (left[left.len() - 1].into(), above[0].into(), top_left[0].into());
         let s = l * 5 + tl * 6 + a * 5;
 
-        *top_left = T::cast_from((s + (1 << 3)) >> 4);
+        top_left[0] = T::cast_from((s + (1 << 3)) >> 4);
       }
     } else {
-      top_left[0].write(T::cast_from(base));
+      top_left[0] = T::cast_from(base);
     }
   }
   IntraEdge::new(edge_buf, init_left, init_above)

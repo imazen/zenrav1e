@@ -154,6 +154,7 @@ pub(crate) mod rust {
     }
   }
 
+  #[cfg(feature = "asm")]
   pub unsafe fn pad_into_tmp16<T: Pixel>(
     dst: *mut u16, dst_stride: isize, src: *const T, src_stride: isize,
     block_width: usize, block_height: usize, edges: u8,
@@ -191,6 +192,117 @@ pub(crate) mod rust {
     }
   }
 
+  #[cfg(not(feature = "asm"))]
+  fn pad_into_tmp16_safe<T: Pixel>(
+    dst: &mut [u16], dst_stride: usize, src: &[T], src_base: usize,
+    src_stride: usize, block_width: usize, block_height: usize, edges: u8,
+  ) {
+    let mut w = block_width;
+    let mut h = block_height;
+    let (mut dst_off, mut src_off) = if (edges & CDEF_HAVE_LEFT) != 0 {
+      w += 2;
+      (0usize, src_base - 2)
+    } else {
+      (2usize, src_base)
+    };
+    if (edges & CDEF_HAVE_RIGHT) != 0 {
+      w += 2;
+    }
+
+    if (edges & CDEF_HAVE_TOP) != 0 {
+      h += 2;
+      src_off -= 2 * src_stride;
+    } else {
+      dst_off += 2 * dst_stride;
+    }
+    if (edges & CDEF_HAVE_BOTTOM) != 0 {
+      h += 2;
+    }
+
+    for _y in 0..h {
+      let dst_row = &mut dst[dst_off..dst_off + w];
+      let src_row = &src[src_off..src_off + w];
+      for (d, s) in dst_row.iter_mut().zip(src_row.iter()) {
+        *d = u16::cast_from(*s);
+      }
+      src_off += src_stride;
+      dst_off += dst_stride;
+    }
+  }
+
+  #[inline(always)]
+  #[allow(clippy::erasing_op, clippy::identity_op, clippy::neg_multiply)]
+  fn cdef_filter_block_inner<T: Pixel, F: Fn(isize, isize) -> i32>(
+    dst: &mut PlaneRegionMut<'_, T>, get_px: F, pri_strength: i32,
+    sec_strength: i32, dir: usize, damping: i32, bit_depth: usize,
+    xdec: usize, ydec: usize,
+  ) {
+    let xsize = 8 >> xdec;
+    let ysize = 8 >> ydec;
+    let coeff_shift = bit_depth - 8;
+    let cdef_pri_taps = [[4, 2], [3, 3]];
+    let cdef_sec_taps = [[2, 1], [2, 1]];
+    let pri_taps = cdef_pri_taps[((pri_strength >> coeff_shift) & 1) as usize];
+    let sec_taps = cdef_sec_taps[((pri_strength >> coeff_shift) & 1) as usize];
+    const CDEF_DIRECTIONS: [[(isize, isize); 2]; 8] = [
+      [(-1, 1), (-2, 2)],
+      [(0, 1), (-1, 2)],
+      [(0, 1), (0, 2)],
+      [(0, 1), (1, 2)],
+      [(1, 1), (2, 2)],
+      [(1, 0), (2, 1)],
+      [(1, 0), (2, 0)],
+      [(1, 0), (2, -1)],
+    ];
+    for i in 0..ysize {
+      for j in 0..xsize {
+        let yi = i as isize;
+        let xi = j as isize;
+        let x = get_px(yi, xi);
+        let mut sum: i32 = 0;
+        let mut max = x;
+        let mut min = x;
+        for k in 0..2usize {
+          let cdef_dirs = [
+            CDEF_DIRECTIONS[dir][k],
+            CDEF_DIRECTIONS[(dir + 2) & 7][k],
+            CDEF_DIRECTIONS[(dir + 6) & 7][k],
+          ];
+          let pri_tap = pri_taps[k];
+          let p = [
+            get_px(yi + cdef_dirs[0].0, xi + cdef_dirs[0].1),
+            get_px(yi - cdef_dirs[0].0, xi - cdef_dirs[0].1),
+          ];
+          for p_elem in p.iter() {
+            sum += pri_tap * constrain(*p_elem - x, pri_strength, damping);
+            if *p_elem != CDEF_VERY_LARGE as i32 {
+              max = cmp::max(*p_elem, max);
+            }
+            min = cmp::min(*p_elem, min);
+          }
+
+          let s = [
+            get_px(yi + cdef_dirs[1].0, xi + cdef_dirs[1].1),
+            get_px(yi - cdef_dirs[1].0, xi - cdef_dirs[1].1),
+            get_px(yi + cdef_dirs[2].0, xi + cdef_dirs[2].1),
+            get_px(yi - cdef_dirs[2].0, xi - cdef_dirs[2].1),
+          ];
+          let sec_tap = sec_taps[k];
+          for s_elem in s.iter() {
+            if *s_elem != CDEF_VERY_LARGE as i32 {
+              max = cmp::max(*s_elem, max);
+            }
+            min = cmp::min(*s_elem, min);
+            sum += sec_tap * constrain(*s_elem - x, sec_strength, damping);
+          }
+        }
+        let v = x + ((8 + sum - (sum < 0) as i32) >> 4);
+        dst[i][j] = T::cast_from(clamp(v, min, max));
+      }
+    }
+  }
+
+  #[cfg(feature = "asm")]
   #[cold_for_target_arch("x86_64")]
   #[allow(clippy::erasing_op, clippy::identity_op, clippy::neg_multiply)]
   pub(crate) unsafe fn cdef_filter_block<T: Pixel, U: Pixel>(
@@ -229,71 +341,74 @@ pub(crate) mod rust {
           _cpu,
         );
       } else {
-        let xsize = (8 >> xdec) as isize;
-        let ysize = (8 >> ydec) as isize;
-        let coeff_shift = bit_depth - 8;
-        let cdef_pri_taps = [[4, 2], [3, 3]];
-        let cdef_sec_taps = [[2, 1], [2, 1]];
-        let pri_taps =
-          cdef_pri_taps[((pri_strength >> coeff_shift) & 1) as usize];
-        let sec_taps =
-          cdef_sec_taps[((pri_strength >> coeff_shift) & 1) as usize];
-        let cdef_directions = [
-          [-1 * istride + 1, -2 * istride + 2],
-          [0 * istride + 1, -1 * istride + 2],
-          [0 * istride + 1, 0 * istride + 2],
-          [0 * istride + 1, 1 * istride + 2],
-          [1 * istride + 1, 2 * istride + 2],
-          [1 * istride + 0, 2 * istride + 1],
-          [1 * istride + 0, 2 * istride + 0],
-          [1 * istride + 0, 2 * istride - 1],
-        ];
-        for i in 0..ysize {
-          for j in 0..xsize {
-            let ptr_in = input.offset(i * istride + j);
-            let x = i32::cast_from(*ptr_in);
-            let mut sum: i32 = 0;
-            let mut max = x;
-            let mut min = x;
-            for k in 0..2usize {
-              let cdef_dirs = [
-                cdef_directions[dir][k],
-                cdef_directions[(dir + 2) & 7][k],
-                cdef_directions[(dir + 6) & 7][k],
-              ];
-              let pri_tap = pri_taps[k];
-              let p = [
-                i32::cast_from(*ptr_in.offset(cdef_dirs[0])),
-                i32::cast_from(*ptr_in.offset(-cdef_dirs[0])),
-              ];
-              for p_elem in p.iter() {
-                sum += pri_tap * constrain(*p_elem - x, pri_strength, damping);
-                if *p_elem != CDEF_VERY_LARGE as i32 {
-                  max = cmp::max(*p_elem, max);
-                }
-                min = cmp::min(*p_elem, min);
-              }
-
-              let s = [
-                i32::cast_from(*ptr_in.offset(cdef_dirs[1])),
-                i32::cast_from(*ptr_in.offset(-cdef_dirs[1])),
-                i32::cast_from(*ptr_in.offset(cdef_dirs[2])),
-                i32::cast_from(*ptr_in.offset(-cdef_dirs[2])),
-              ];
-              let sec_tap = sec_taps[k];
-              for s_elem in s.iter() {
-                if *s_elem != CDEF_VERY_LARGE as i32 {
-                  max = cmp::max(*s_elem, max);
-                }
-                min = cmp::min(*s_elem, min);
-                sum += sec_tap * constrain(*s_elem - x, sec_strength, damping);
-              }
-            }
-            let v = x + ((8 + sum - (sum < 0) as i32) >> 4);
-            dst[i as usize][j as usize] = T::cast_from(clamp(v, min, max));
-          }
-        }
+        cdef_filter_block_inner(
+          dst,
+          |y, x| i32::cast_from(*input.offset(y * istride + x)),
+          pri_strength,
+          sec_strength,
+          dir,
+          damping,
+          bit_depth,
+          xdec,
+          ydec,
+        );
       }
+    }
+  }
+
+  #[cfg(not(feature = "asm"))]
+  #[cold_for_target_arch("x86_64")]
+  pub(crate) fn cdef_filter_block<T: Pixel, U: Pixel>(
+    dst: &mut PlaneRegionMut<'_, T>, input: &[U], base: usize, istride: usize,
+    pri_strength: i32, sec_strength: i32, dir: usize, damping: i32,
+    bit_depth: usize, xdec: usize, ydec: usize, edges: u8,
+    _cpu: CpuFeatureLevel,
+  ) {
+    if edges != CDEF_HAVE_ALL {
+      let tmpstride = 2 + (8 >> xdec) + 2;
+      let mut tmp = [CDEF_VERY_LARGE; (2 + 8 + 2) * (2 + 8 + 2)];
+      pad_into_tmp16_safe(
+        &mut tmp,
+        tmpstride,
+        input,
+        base,
+        istride,
+        8 >> xdec,
+        8 >> ydec,
+        edges,
+      );
+      let tmp_base = 2 * tmpstride + 2;
+      let tmp_istride = tmpstride as isize;
+      cdef_filter_block_inner(
+        dst,
+        |y, x| {
+          let idx = (tmp_base as isize + y * tmp_istride + x) as usize;
+          i32::cast_from(tmp[idx])
+        },
+        pri_strength,
+        sec_strength,
+        dir,
+        damping,
+        bit_depth,
+        xdec,
+        ydec,
+      );
+    } else {
+      let istride = istride as isize;
+      cdef_filter_block_inner(
+        dst,
+        |y, x| {
+          let idx = (base as isize + y * istride + x) as usize;
+          i32::cast_from(input[idx])
+        },
+        pri_strength,
+        sec_strength,
+        dir,
+        damping,
+        bit_depth,
+        xdec,
+        ydec,
+      );
     }
   }
 
@@ -507,33 +622,56 @@ pub fn cdef_filter_superblock<T: Pixel>(
               }
             };
 
+            assert!(
+              input.planes[p].cfg.width as isize
+                >= in_po.x
+                  + xsize as isize
+                  + if edges & CDEF_HAVE_RIGHT > 0 { 2 } else { 0 }
+            );
+            assert!(
+              0 <= in_po.x - if edges & CDEF_HAVE_LEFT > 0 { 2 } else { 0 }
+            );
+            assert!(
+              input.planes[p].cfg.height as isize
+                >= in_po.y
+                  + ysize as isize
+                  + if edges & CDEF_HAVE_BOTTOM > 0 { 2 } else { 0 }
+            );
+            assert!(
+              0 <= in_po.y - if edges & CDEF_HAVE_TOP > 0 { 2 } else { 0 }
+            );
+
+            #[cfg(feature = "asm")]
             // SAFETY: `cdef_filter_block` may call Assembly code.
-            // The asserts here verify that we are not calling it
+            // The asserts above verify that we are not calling it
             // with invalid parameters.
             unsafe {
-              assert!(
-                input.planes[p].cfg.width as isize
-                  >= in_po.x
-                    + xsize as isize
-                    + if edges & CDEF_HAVE_RIGHT > 0 { 2 } else { 0 }
-              );
-              assert!(
-                0 <= in_po.x - if edges & CDEF_HAVE_LEFT > 0 { 2 } else { 0 }
-              );
-              assert!(
-                input.planes[p].cfg.height as isize
-                  >= in_po.y
-                    + ysize as isize
-                    + if edges & CDEF_HAVE_BOTTOM > 0 { 2 } else { 0 }
-              );
-              assert!(
-                0 <= in_po.y - if edges & CDEF_HAVE_TOP > 0 { 2 } else { 0 }
-              );
-
               cdef_filter_block(
                 out_block,
                 in_slice.as_ptr(),
                 in_stride as isize,
+                local_pri_strength,
+                local_sec_strength,
+                local_dir,
+                local_damping,
+                bit_depth,
+                xdec,
+                ydec,
+                edges,
+                fi.cpu_feature_level,
+              );
+            }
+            #[cfg(not(feature = "asm"))]
+            {
+              let base = (in_plane.cfg.yorigin as isize + in_po.y) as usize
+                * in_stride
+                + (in_plane.cfg.xorigin as isize + in_po.x) as usize;
+              let _ = in_slice;
+              cdef_filter_block(
+                out_block,
+                &in_plane.data,
+                base,
+                in_stride,
                 local_pri_strength,
                 local_sec_strength,
                 local_dir,

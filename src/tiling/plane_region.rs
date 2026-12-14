@@ -12,9 +12,8 @@ use crate::frame::*;
 use crate::util::*;
 
 use std::iter::FusedIterator;
-use std::marker::PhantomData;
 use std::ops::{Index, IndexMut};
-use std::slice;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Rectangle of a plane region, in pixels
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -112,11 +111,21 @@ impl Area {
 /// giving access to the whole plane.
 #[derive(Debug)]
 pub struct PlaneRegion<'a, T: Pixel> {
-  data: *const T, // points to (plane_cfg.x, plane_cfg.y)
+  data: &'a [T],
   pub plane_cfg: &'a PlaneConfig,
   // private to guarantee borrowing rules
   rect: Rect,
-  phantom: PhantomData<&'a T>,
+}
+
+pub(crate) struct RecScatterTarget<'a, T: Pixel> {
+  pub(crate) target: Arc<Mutex<&'a mut Plane<T>>>,
+  pub(crate) rect: Rect,
+}
+
+impl<T: Pixel> std::fmt::Debug for RecScatterTarget<'_, T> {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("RecScatterTarget").field("rect", &self.rect).finish()
+  }
 }
 
 /// Mutable bounded region of a plane
@@ -125,10 +134,59 @@ pub struct PlaneRegion<'a, T: Pixel> {
 /// without giving access to the whole plane.
 #[derive(Debug)]
 pub struct PlaneRegionMut<'a, T: Pixel> {
-  data: *mut T, // points to (plane_cfg.x, plane_cfg.y)
+  data: &'a mut [T],
   pub plane_cfg: &'a PlaneConfig,
   rect: Rect,
-  phantom: PhantomData<&'a mut T>,
+  scatter: Option<Box<RecScatterTarget<'a, T>>>,
+}
+
+impl<T: Pixel> Drop for PlaneRegionMut<'_, T> {
+  #[inline(always)]
+  fn drop(&mut self) {
+    if self.scatter.is_some() {
+      self.flush_scatter();
+    }
+  }
+}
+
+impl<'a, T: Pixel> PlaneRegion<'a, T> {
+  #[inline(always)]
+  const fn from_parts(
+    data: &'a [T], plane_cfg: &'a PlaneConfig, rect: Rect,
+  ) -> Self {
+    Self { data, plane_cfg, rect }
+  }
+}
+
+impl<'a, T: Pixel> PlaneRegionMut<'a, T> {
+  #[inline(always)]
+  const fn from_parts(
+    data: &'a mut [T], plane_cfg: &'a PlaneConfig, rect: Rect,
+  ) -> Self {
+    Self { data, plane_cfg, rect, scatter: None }
+  }
+
+  pub(crate) fn from_tile_scratch_with_scatter(
+    data: &'a mut [T], cfg: &'a PlaneConfig, rect: Rect,
+    target: Arc<Mutex<&'a mut Plane<T>>>,
+  ) -> Self {
+    if data.is_empty()
+      || cfg.stride == 0
+      || cfg.width == 0
+      || cfg.height == 0
+      || rect.width == 0
+      || rect.height == 0
+    {
+      return Self::empty(cfg);
+    }
+    let span = (rect.height - 1) * cfg.stride + rect.width;
+    Self {
+      data: &mut data[..span],
+      plane_cfg: cfg,
+      rect,
+      scatter: Some(Box::new(RecScatterTarget { target, rect })),
+    }
+  }
 }
 
 // common impl for PlaneRegion and PlaneRegionMut
@@ -140,20 +198,16 @@ macro_rules! plane_region_common {
     impl<'a, T: Pixel> $name<'a, T> {
       #[inline(always)]
       pub fn is_null(&self) -> bool {
-        self.data.is_null()
+        self.data.is_empty()
       }
 
       #[cold]
       pub fn empty(plane_cfg : &'a PlaneConfig) -> Self {
-        return Self {
-          // SAFETY: This is actually pretty unsafe.
-          // This means we need to ensure that no other method on this struct
-          // can access data if the dimensions are 0.
-          data: unsafe { std::ptr::null_mut::<T>() },
+        Self::from_parts(
+          & $($opt_mut)? [],
           plane_cfg,
-          rect: Rect::default(),
-          phantom: PhantomData,
-        }
+          Rect::default(),
+        )
       }
 
       /// # Panics
@@ -161,33 +215,46 @@ macro_rules! plane_region_common {
       /// - If the configured dimensions are invalid
       #[inline(always)]
       pub fn from_slice(data: &'a $($opt_mut)? [T], cfg: &'a PlaneConfig, rect: Rect) -> Self {
-        if cfg.width == 0 || cfg.height == 0 {
-          return Self::empty(&cfg);
+        if cfg.width == 0 || cfg.height == 0 || rect.width == 0 || rect.height == 0 {
+          return Self::empty(cfg);
         }
         assert!(rect.x >= -(cfg.xorigin as isize));
         assert!(rect.y >= -(cfg.yorigin as isize));
         assert!(cfg.xorigin as isize + rect.x + rect.width as isize <= cfg.stride as isize);
         assert!(cfg.yorigin as isize + rect.y + rect.height as isize <= cfg.alloc_height as isize);
 
-        // SAFETY: The above asserts ensure we do not go OOB.
-        unsafe { Self::from_slice_unsafe(data, cfg, rect)}
+        let origin = ((cfg.yorigin as isize + rect.y) * cfg.stride as isize
+          + cfg.xorigin as isize
+          + rect.x) as usize;
+        let span = (rect.height - 1) * cfg.stride + rect.width;
+        Self::from_parts(
+          & $($opt_mut)? data[origin..origin + span],
+          cfg,
+          rect,
+        )
       }
 
+      /// Constructs a region backed by a slice whose origin already points to `(rect.x, rect.y)`.
       #[inline(always)]
-      pub unsafe fn from_slice_unsafe(data: &'a $($opt_mut)? [T], cfg: &'a PlaneConfig, rect: Rect) -> Self { unsafe {
-        debug_assert!(rect.x >= -(cfg.xorigin as isize));
-        debug_assert!(rect.y >= -(cfg.yorigin as isize));
-        debug_assert!(cfg.xorigin as isize + rect.x + rect.width as isize <= cfg.stride as isize);
-        debug_assert!(cfg.yorigin as isize + rect.y + rect.height as isize <= cfg.alloc_height as isize);
-
-        let origin = (cfg.yorigin as isize + rect.y) * cfg.stride as isize + cfg.xorigin as isize + rect.x;
-        Self {
-          data: data.$as_ptr().offset(origin),
-          plane_cfg: cfg,
-          rect,
-          phantom: PhantomData,
+      pub(crate) fn from_tile_scratch(
+        data: &'a $($opt_mut)? [T], cfg: &'a PlaneConfig, rect: Rect,
+      ) -> Self {
+        if data.is_empty()
+          || cfg.stride == 0
+          || cfg.width == 0
+          || cfg.height == 0
+          || rect.width == 0
+          || rect.height == 0
+        {
+          return Self::empty(cfg);
         }
-      }}
+        let span = (rect.height - 1) * cfg.stride + rect.width;
+        Self::from_parts(
+          & $($opt_mut)? data[..span],
+          cfg,
+          rect,
+        )
+      }
 
       #[inline(always)]
       pub fn new(plane: &'a $($opt_mut)? Plane<T>, rect: Rect) -> Self {
@@ -196,6 +263,9 @@ macro_rules! plane_region_common {
 
       #[inline(always)]
       pub fn new_from_plane(plane: &'a $($opt_mut)? Plane<T>) -> Self {
+        if plane.cfg.width == 0 || plane.cfg.height == 0 {
+          return Self::empty(&plane.cfg);
+        }
         let rect = Area::StartingAt { x: 0, y: 0 }.to_rect(
           plane.cfg.xdec,
           plane.cfg.ydec,
@@ -203,13 +273,12 @@ macro_rules! plane_region_common {
           plane.cfg.alloc_height - plane.cfg.yorigin,
         );
 
-        // SAFETY: Area::StartingAt{}.to_rect is guaranteed to be the entire plane
-        unsafe { Self::from_slice_unsafe(& $($opt_mut)? plane.data, &plane.cfg, rect) }
+        Self::from_slice(& $($opt_mut)? plane.data, &plane.cfg, rect)
       }
 
       #[inline(always)]
       pub fn data_ptr(&self) -> *const T {
-        self.data
+        self.data.as_ptr()
       }
 
       #[inline(always)]
@@ -220,19 +289,21 @@ macro_rules! plane_region_common {
       #[inline(always)]
       pub fn rows_iter(&self) -> RowsIter<'_, T> {
         RowsIter {
-          data: self.data,
-          stride: self.plane_cfg.stride,
+          chunks: self.data.chunks(self.plane_cfg.stride.max(1)),
           width: self.rect.width,
-          remaining: self.rect.height,
-          phantom: PhantomData,
         }
       }
 
       pub fn vert_windows(&self, h: usize) -> VertWindows<'_, T> {
+        let remaining = if h == 0 || self.data.is_empty() {
+          0
+        } else {
+          (self.rect.height as isize - h as isize + 1).max(0) as usize
+        };
         VertWindows {
           data: self.data,
           plane_cfg: self.plane_cfg,
-          remaining: (self.rect.height as isize - h as isize + 1).max(0) as usize,
+          remaining,
           output_rect: Rect {
             x: self.rect.x,
             y: self.rect.y,
@@ -243,10 +314,15 @@ macro_rules! plane_region_common {
       }
 
       pub fn horz_windows(&self, w: usize) -> HorzWindows<'_, T> {
+        let remaining = if w == 0 || self.data.is_empty() {
+          0
+        } else {
+          (self.rect.width as isize - w as isize + 1).max(0) as usize
+        };
         HorzWindows {
           data: self.data,
           plane_cfg: self.plane_cfg,
-          remaining: (self.rect.width as isize - w as isize + 1).max(0) as usize,
+          remaining,
           output_rect: Rect {
             x: self.rect.x,
             y: self.rect.y,
@@ -287,8 +363,8 @@ macro_rules! plane_region_common {
       /// ```
       #[inline(always)]
       pub fn subregion(&self, area: Area) -> PlaneRegion<'_, T> {
-        if self.data.is_null() {
-          return PlaneRegion::empty(&self.plane_cfg);
+        if self.data.is_empty() {
+          return PlaneRegion::empty(self.plane_cfg);
         }
         let rect = area.to_rect(
           self.plane_cfg.xdec,
@@ -296,11 +372,20 @@ macro_rules! plane_region_common {
           self.rect.width,
           self.rect.height,
         );
-        assert!(rect.x >= 0 && rect.x as usize <= self.rect.width);
-        assert!(rect.y >= 0 && rect.y as usize <= self.rect.height);
-        // SAFETY: The above asserts ensure we do not go outside the original rectangle.
-        let data = unsafe {
-          self.data.add(rect.y as usize * self.plane_cfg.stride + rect.x as usize)
+        assert!(rect.x >= 0);
+        assert!(rect.y >= 0);
+        let rx = rect.x as usize;
+        let ry = rect.y as usize;
+        assert!(
+          rx.saturating_add(rect.width) <= self.rect.width
+            && ry.saturating_add(rect.height) <= self.rect.height
+        );
+        let data = if rect.width == 0 || rect.height == 0 {
+          &[]
+        } else {
+          let start = ry * self.plane_cfg.stride + rx;
+          let span = (rect.height - 1) * self.plane_cfg.stride + rect.width;
+          &self.data[start..start + span]
         };
         let absolute_rect = Rect {
           x: self.rect.x + rect.x,
@@ -310,29 +395,8 @@ macro_rules! plane_region_common {
         };
         PlaneRegion {
           data,
-          plane_cfg: &self.plane_cfg,
+          plane_cfg: self.plane_cfg,
           rect: absolute_rect,
-          phantom: PhantomData,
-        }
-      }
-
-      // Return an equivalent PlaneRegion with origin homed to 0,0.  Data
-      // pointer is not moved (0,0 points to the same pixel previously
-      // pointed to by old x,y).
-      #[inline(always)]
-      pub fn home(&self) -> Self {
-        let home_rect = Rect {
-          x: 0,
-          y: 0,
-          width: self.rect.width,
-          height: self.rect.height,
-        };
-
-        Self {
-          data: self.data,
-          plane_cfg: &self.plane_cfg,
-          rect: home_rect,
-          phantom: PhantomData,
         }
       }
 
@@ -389,18 +453,17 @@ macro_rules! plane_region_common {
         let &Rect { width, height, .. } = self.rect();
         let &PlaneConfig { xdec, ydec, .. } = self.plane_cfg;
         let mut ret: Plane<T> = Plane::new(width, height, xdec, ydec, 0, 0);
-        let mut dst: PlaneRegionMut<T> = ret.as_region_mut();
-        for (dst_row, src_row) in dst.rows_iter_mut().zip(self.rows_iter()) {
-          for (out, input) in dst_row.iter_mut().zip(src_row) {
-            *out = *input;
+        {
+          let mut dst: PlaneRegionMut<T> = ret.as_region_mut();
+          for (dst_row, src_row) in dst.rows_iter_mut().zip(self.rows_iter()) {
+            for (out, input) in dst_row.iter_mut().zip(src_row) {
+              *out = *input;
+            }
           }
         }
         ret
       }
     }
-
-    unsafe impl<T: Pixel> Send for $name<'_, T> {}
-    unsafe impl<T: Pixel> Sync for $name<'_, T> {}
 
     impl<T: Pixel> Index<usize> for $name<'_, T> {
       type Output = [T];
@@ -408,11 +471,8 @@ macro_rules! plane_region_common {
       #[inline(always)]
       fn index(&self, index: usize) -> &Self::Output {
         assert!(index < self.rect.height);
-        // SAFETY: The above assert ensures we do not access OOB data.
-        unsafe {
-          let ptr = self.data.add(index * self.plane_cfg.stride);
-          slice::from_raw_parts(ptr, self.rect.width)
-        }
+        let start = index * self.plane_cfg.stride;
+        &self.data[start..start + self.rect.width]
       }
     }
   }
@@ -422,19 +482,42 @@ plane_region_common!(PlaneRegion, as_ptr);
 plane_region_common!(PlaneRegionMut, as_mut_ptr, mut);
 
 impl<T: Pixel> PlaneRegionMut<'_, T> {
+  #[cold]
+  #[inline(never)]
+  fn flush_scatter(&mut self) {
+    let Some(scatter) = self.scatter.take() else {
+      return;
+    };
+    if self.rect.width != scatter.rect.width
+      || self.rect.height != scatter.rect.height
+      || self.data.is_empty()
+    {
+      return;
+    }
+    let mut plane =
+      scatter.target.lock().unwrap_or_else(PoisonError::into_inner);
+    let dst_stride = plane.cfg.stride;
+    let dx = (plane.cfg.xorigin as isize + scatter.rect.x) as usize;
+    let dy = (plane.cfg.yorigin as isize + scatter.rect.y) as usize;
+    for (row, src_row) in
+      self.rows_iter().take(scatter.rect.height).enumerate()
+    {
+      let dst_start = (dy + row) * dst_stride + dx;
+      plane.data[dst_start..dst_start + scatter.rect.width]
+        .copy_from_slice(&src_row[..scatter.rect.width]);
+    }
+  }
+
   #[inline(always)]
   pub fn data_ptr_mut(&mut self) -> *mut T {
-    self.data
+    self.data.as_mut_ptr()
   }
 
   #[inline(always)]
   pub fn rows_iter_mut(&mut self) -> RowsIterMut<'_, T> {
     RowsIterMut {
-      data: self.data,
-      stride: self.plane_cfg.stride,
+      chunks: self.data.chunks_mut(self.plane_cfg.stride.max(1)),
       width: self.rect.width,
-      remaining: self.rect.height,
-      phantom: PhantomData,
     }
   }
 
@@ -469,17 +552,29 @@ impl<T: Pixel> PlaneRegionMut<'_, T> {
   /// ```
   #[inline(always)]
   pub fn subregion_mut(&mut self, area: Area) -> PlaneRegionMut<'_, T> {
+    if self.data.is_empty() {
+      return PlaneRegionMut::empty(self.plane_cfg);
+    }
     let rect = area.to_rect(
       self.plane_cfg.xdec,
       self.plane_cfg.ydec,
       self.rect.width,
       self.rect.height,
     );
-    assert!(rect.x >= 0 && rect.x as usize <= self.rect.width);
-    assert!(rect.y >= 0 && rect.y as usize <= self.rect.height);
-    // SAFETY: The above asserts ensure we do not go outside the original rectangle.
-    let data = unsafe {
-      self.data.add(rect.y as usize * self.plane_cfg.stride + rect.x as usize)
+    assert!(rect.x >= 0);
+    assert!(rect.y >= 0);
+    let rx = rect.x as usize;
+    let ry = rect.y as usize;
+    assert!(
+      rx.saturating_add(rect.width) <= self.rect.width
+        && ry.saturating_add(rect.height) <= self.rect.height
+    );
+    let data = if rect.width == 0 || rect.height == 0 {
+      &mut []
+    } else {
+      let start = ry * self.plane_cfg.stride + rx;
+      let span = (rect.height - 1) * self.plane_cfg.stride + rect.width;
+      &mut self.data[start..start + span]
     };
     let absolute_rect = Rect {
       x: self.rect.x + rect.x,
@@ -487,22 +582,30 @@ impl<T: Pixel> PlaneRegionMut<'_, T> {
       width: rect.width,
       height: rect.height,
     };
-    PlaneRegionMut {
-      data,
-      plane_cfg: self.plane_cfg,
-      rect: absolute_rect,
-      phantom: PhantomData,
-    }
+    PlaneRegionMut::from_parts(data, self.plane_cfg, absolute_rect)
+  }
+
+  /// Return an equivalent `PlaneRegionMut` with origin homed to 0,0.
+  #[inline(always)]
+  pub fn home(&mut self) -> PlaneRegionMut<'_, T> {
+    let home_rect =
+      Rect { x: 0, y: 0, width: self.rect.width, height: self.rect.height };
+    PlaneRegionMut::from_parts(self.data, self.plane_cfg, home_rect)
   }
 
   #[inline(always)]
   pub fn as_const(&self) -> PlaneRegion<'_, T> {
-    PlaneRegion {
-      data: self.data,
-      plane_cfg: self.plane_cfg,
-      rect: self.rect,
-      phantom: PhantomData,
-    }
+    PlaneRegion { data: self.data, plane_cfg: self.plane_cfg, rect: self.rect }
+  }
+}
+
+impl<T: Pixel> PlaneRegion<'_, T> {
+  /// Return an equivalent `PlaneRegion` with origin homed to 0,0.
+  #[inline(always)]
+  pub fn home(&self) -> Self {
+    let home_rect =
+      Rect { x: 0, y: 0, width: self.rect.width, height: self.rect.height };
+    Self { data: self.data, plane_cfg: self.plane_cfg, rect: home_rect }
   }
 }
 
@@ -510,30 +613,21 @@ impl<T: Pixel> IndexMut<usize> for PlaneRegionMut<'_, T> {
   #[inline(always)]
   fn index_mut(&mut self, index: usize) -> &mut Self::Output {
     assert!(index < self.rect.height);
-    // SAFETY: The above assert ensures we do not access OOB data.
-    unsafe {
-      let ptr = self.data.add(index * self.plane_cfg.stride);
-      slice::from_raw_parts_mut(ptr, self.rect.width)
-    }
+    let start = index * self.plane_cfg.stride;
+    &mut self.data[start..start + self.rect.width]
   }
 }
 
 /// Iterator over plane region rows
 pub struct RowsIter<'a, T: Pixel> {
-  data: *const T,
-  stride: usize,
+  chunks: std::slice::Chunks<'a, T>,
   width: usize,
-  remaining: usize,
-  phantom: PhantomData<&'a T>,
 }
 
 /// Mutable iterator over plane region rows
 pub struct RowsIterMut<'a, T: Pixel> {
-  data: *mut T,
-  stride: usize,
+  chunks: std::slice::ChunksMut<'a, T>,
   width: usize,
-  remaining: usize,
-  phantom: PhantomData<&'a mut T>,
 }
 
 impl<'a, T: Pixel> Iterator for RowsIter<'a, T> {
@@ -541,24 +635,22 @@ impl<'a, T: Pixel> Iterator for RowsIter<'a, T> {
 
   #[inline(always)]
   fn next(&mut self) -> Option<Self::Item> {
-    if self.remaining > 0 {
-      // SAFETY: We verified that we have enough data left to not go OOB,
-      // assuming that `self.stride` and `self.width` are set correctly.
-      let row = unsafe {
-        let ptr = self.data;
-        self.data = self.data.add(self.stride);
-        slice::from_raw_parts(ptr, self.width)
-      };
-      self.remaining -= 1;
-      Some(row)
-    } else {
-      None
-    }
+    self.chunks.next().map(|row| &row[..self.width])
   }
 
   #[inline(always)]
   fn size_hint(&self) -> (usize, Option<usize>) {
-    (self.remaining, Some(self.remaining))
+    self.chunks.size_hint()
+  }
+
+  #[inline(always)]
+  fn count(self) -> usize {
+    self.chunks.len()
+  }
+
+  #[inline(always)]
+  fn nth(&mut self, n: usize) -> Option<Self::Item> {
+    self.chunks.nth(n).map(|row| &row[..self.width])
   }
 }
 
@@ -567,41 +659,49 @@ impl<'a, T: Pixel> Iterator for RowsIterMut<'a, T> {
 
   #[inline(always)]
   fn next(&mut self) -> Option<Self::Item> {
-    if self.remaining > 0 {
-      // SAFETY: We verified that we have enough data left to not go OOB,
-      // assuming that `self.stride` and `self.width` are set correctly.
-      let row = unsafe {
-        let ptr = self.data;
-        self.data = self.data.add(self.stride);
-        slice::from_raw_parts_mut(ptr, self.width)
-      };
-      self.remaining -= 1;
-      Some(row)
-    } else {
-      None
-    }
+    self.chunks.next().map(|row| &mut row[..self.width])
   }
 
   #[inline(always)]
   fn size_hint(&self) -> (usize, Option<usize>) {
-    (self.remaining, Some(self.remaining))
+    self.chunks.size_hint()
+  }
+
+  #[inline(always)]
+  fn count(self) -> usize {
+    self.chunks.len()
+  }
+
+  #[inline(always)]
+  fn nth(&mut self, n: usize) -> Option<Self::Item> {
+    self.chunks.nth(n).map(|row| &mut row[..self.width])
   }
 }
 
-impl<T: Pixel> ExactSizeIterator for RowsIter<'_, T> {}
+impl<T: Pixel> ExactSizeIterator for RowsIter<'_, T> {
+  #[inline(always)]
+  fn len(&self) -> usize {
+    self.chunks.len()
+  }
+}
 impl<T: Pixel> FusedIterator for RowsIter<'_, T> {}
-impl<T: Pixel> ExactSizeIterator for RowsIterMut<'_, T> {}
+impl<T: Pixel> ExactSizeIterator for RowsIterMut<'_, T> {
+  #[inline(always)]
+  fn len(&self) -> usize {
+    self.chunks.len()
+  }
+}
 impl<T: Pixel> FusedIterator for RowsIterMut<'_, T> {}
 
 pub struct VertWindows<'a, T: Pixel> {
-  data: *const T,
+  data: &'a [T],
   plane_cfg: &'a PlaneConfig,
   remaining: usize,
   output_rect: Rect,
 }
 
 pub struct HorzWindows<'a, T: Pixel> {
-  data: *const T,
+  data: &'a [T],
   plane_cfg: &'a PlaneConfig,
   remaining: usize,
   output_rect: Rect,
@@ -623,19 +723,28 @@ impl<'a, T: Pixel> Iterator for VertWindows<'a, T> {
   #[inline(always)]
   fn nth(&mut self, n: usize) -> Option<Self::Item> {
     if self.remaining > n {
-      // SAFETY: We verified that we have enough data left to not go OOB.
-      self.data = unsafe { self.data.add(self.plane_cfg.stride * n) };
+      self.data = &self.data[self.plane_cfg.stride * n..];
       self.output_rect.y += n as isize;
+      let h = self.output_rect.height;
+      let w = self.output_rect.width;
+      let data = if h == 0 || w == 0 {
+        &[]
+      } else {
+        let span = (h - 1) * self.plane_cfg.stride + w;
+        &self.data[..span]
+      };
       let output = PlaneRegion {
-        data: self.data,
+        data,
         plane_cfg: self.plane_cfg,
         rect: self.output_rect,
-        phantom: PhantomData,
       };
-      // SAFETY: We verified that we have enough data left to not go OOB.
-      self.data = unsafe { self.data.add(self.plane_cfg.stride) };
+      self.remaining -= n + 1;
+      if self.remaining > 0 {
+        self.data = &self.data[self.plane_cfg.stride..];
+      } else {
+        self.data = &[];
+      }
       self.output_rect.y += 1;
-      self.remaining -= (n + 1);
       Some(output)
     } else {
       None
@@ -659,19 +768,28 @@ impl<'a, T: Pixel> Iterator for HorzWindows<'a, T> {
   #[inline(always)]
   fn nth(&mut self, n: usize) -> Option<Self::Item> {
     if self.remaining > n {
-      // SAFETY: We verified that we have enough data left to not go OOB.
-      self.data = unsafe { self.data.add(n) };
+      self.data = &self.data[n..];
       self.output_rect.x += n as isize;
+      let h = self.output_rect.height;
+      let w = self.output_rect.width;
+      let data = if h == 0 || w == 0 {
+        &[]
+      } else {
+        let span = (h - 1) * self.plane_cfg.stride + w;
+        &self.data[..span]
+      };
       let output = PlaneRegion {
-        data: self.data,
+        data,
         plane_cfg: self.plane_cfg,
         rect: self.output_rect,
-        phantom: PhantomData,
       };
-      // SAFETY: We verified that we have enough data left to not go OOB.
-      self.data = unsafe { self.data.add(1) };
+      self.remaining -= n + 1;
+      if self.remaining > 0 {
+        self.data = &self.data[1..];
+      } else {
+        self.data = &[];
+      }
       self.output_rect.x += 1;
-      self.remaining -= (n + 1);
       Some(output)
     } else {
       None
@@ -782,4 +900,59 @@ fn frame_block_offset() {
       pr.subregion(Area::BlockStartingAt { bo }).frame_block_offset()
     );
   }
+}
+
+#[test]
+fn windows_zero_yields_empty() {
+  let p = Plane::<u8>::new(16, 4, 0, 0, 0, 0);
+  let pr = PlaneRegion::new(&p, Rect { x: 0, y: 0, width: 8, height: 3 });
+  assert_eq!(pr.vert_windows(0).len(), 0);
+  assert_eq!(pr.vert_windows(0).count(), 0);
+  assert_eq!(pr.horz_windows(0).len(), 0);
+  assert_eq!(pr.horz_windows(0).count(), 0);
+  let empty = PlaneRegion::<u8>::empty(&p.cfg);
+  assert_eq!(empty.vert_windows(1).count(), 0);
+  assert_eq!(empty.horz_windows(1).count(), 0);
+}
+
+#[test]
+#[should_panic]
+fn subregion_rejects_exceeding_parent_width() {
+  let p = Plane::<u8>::new(16, 4, 0, 0, 0, 0);
+  let pr = PlaneRegion::new(&p, Rect { x: 0, y: 0, width: 8, height: 2 });
+  let _ = pr.subregion(Area::Rect { x: 0, y: 0, width: 9, height: 1 });
+}
+
+#[test]
+#[should_panic]
+fn subregion_mut_rejects_exceeding_parent_width() {
+  let mut p = Plane::<u8>::new(16, 4, 0, 0, 0, 0);
+  let mut pr =
+    PlaneRegionMut::new(&mut p, Rect { x: 0, y: 0, width: 8, height: 2 });
+  let _ = pr.subregion_mut(Area::Rect { x: 0, y: 0, width: 9, height: 1 });
+}
+
+#[test]
+fn plane_region_home_borrows_const() {
+  let p = Plane::<u8>::new(16, 16, 0, 0, 0, 0);
+  let pr = PlaneRegion::new(&p, Rect { x: 4, y: 4, width: 8, height: 8 });
+  let h1 = pr.home();
+  let h2 = pr.home();
+  assert_eq!(*h1.rect(), Rect { x: 0, y: 0, width: 8, height: 8 });
+  assert_eq!(*h2.rect(), Rect { x: 0, y: 0, width: 8, height: 8 });
+}
+
+#[test]
+fn plane_region_mut_home_mutates_and_reuses_self() {
+  let mut p = Plane::<u8>::new(16, 16, 0, 0, 0, 0);
+  let mut pr =
+    PlaneRegionMut::new(&mut p, Rect { x: 4, y: 4, width: 8, height: 8 });
+  {
+    let mut h = pr.home();
+    assert_eq!(*h.rect(), Rect { x: 0, y: 0, width: 8, height: 8 });
+    h[0][0] = 77;
+  }
+  assert_eq!(pr[0][0], 77);
+  pr[0][1] = 88;
+  assert_eq!(pr.home()[0][1], 88);
 }

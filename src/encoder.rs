@@ -9,7 +9,6 @@
 
 use std::collections::VecDeque;
 use std::io::Write;
-use std::mem::MaybeUninit;
 use std::sync::Arc;
 #[cfg(feature = "stop")]
 use std::sync::Mutex;
@@ -18,7 +17,6 @@ use std::{fmt, io, mem};
 use arg_enum_proc_macro::ArgEnum;
 use arrayvec::*;
 use bitstream_io::{BigEndian, BitWrite, BitWriter};
-use rayon::iter::*;
 
 use crate::activity::*;
 use crate::api::*;
@@ -2546,8 +2544,7 @@ fn write_key_frame_obus<T: Pixel>(
 
 /// Write into `dst` the difference between the blocks at `src1` and `src2`
 fn diff<T: Pixel>(
-  dst: &mut [MaybeUninit<i16>], src1: &PlaneRegion<'_, T>,
-  src2: &PlaneRegion<'_, T>,
+  dst: &mut [i16], src1: &PlaneRegion<'_, T>, src2: &PlaneRegion<'_, T>,
 ) {
   debug_assert!(dst.len().is_multiple_of(src1.rect().width));
   debug_assert_eq!(src1.rows_iter().count(), src1.rect().height);
@@ -2568,7 +2565,7 @@ fn diff<T: Pixel>(
     dst.chunks_exact_mut(width).zip(src1.rows_iter()).zip(src2.rows_iter())
   {
     for ((r, v1), v2) in l.iter_mut().zip(s1).zip(s2) {
-      r.write(i16::cast_from(*v1) - i16::cast_from(*v2));
+      *r = i16::cast_from(*v1) - i16::cast_from(*v2);
     }
   }
 }
@@ -2789,7 +2786,7 @@ pub fn encode_tx_block<T: Pixel, W: Writer>(
     );
   } else if mode.is_intra() {
     let bit_depth = fi.sequence.bit_depth;
-    let mut edge_buf = Aligned::uninit_array();
+    let mut edge_buf = Aligned::zeroed();
     let edge_buf = get_intra_edges(
       &mut edge_buf,
       &rec.as_const(),
@@ -2835,19 +2832,54 @@ pub fn encode_tx_block<T: Pixel, W: Writer>(
   }
 
   let coded_tx_area = av1_get_coded_tx_size(tx_size).area();
-  let mut residual = Aligned::<[MaybeUninit<i16>; 64 * 64]>::uninit_array();
-  let mut coeffs = Aligned::<[MaybeUninit<T::Coeff>; 64 * 64]>::uninit_array();
-  let mut qcoeffs =
-    Aligned::<[MaybeUninit<T::Coeff>; 32 * 32]>::uninit_array();
-  let mut rcoeffs =
-    Aligned::<[MaybeUninit<T::Coeff>; 32 * 32]>::uninit_array();
-  let residual = &mut residual.data[..tx_size.area()];
-  let coeffs = &mut coeffs.data[..tx_size.area()];
-  let qcoeffs = init_slice_repeat_mut(
-    &mut qcoeffs.data[..coded_tx_area],
-    T::Coeff::cast_from(0),
-  );
-  let rcoeffs = &mut rcoeffs.data[..coded_tx_area];
+  let tx_area = tx_size.area();
+
+  struct TxScratch<const A: usize, const CA: usize, C: Coefficient> {
+    residual: Aligned<[i16; A]>,
+    coeffs: Aligned<[C; A]>,
+    qcoeffs: Aligned<[C; CA]>,
+    rcoeffs: Aligned<[C; CA]>,
+  }
+  impl<const A: usize, const CA: usize, C: Coefficient> TxScratch<A, CA, C> {
+    #[inline(always)]
+    fn new() -> Self {
+      Self {
+        residual: Aligned::new([0i16; A]),
+        coeffs: Aligned::new([C::cast_from(0); A]),
+        qcoeffs: Aligned::new([C::cast_from(0); CA]),
+        rcoeffs: Aligned::new([C::cast_from(0); CA]),
+      }
+    }
+    #[inline(always)]
+    fn slices_mut(
+      &mut self, area: usize, coded_area: usize,
+    ) -> (&mut [i16], &mut [C], &mut [C], &mut [C]) {
+      (
+        &mut self.residual.data[..area],
+        &mut self.coeffs.data[..area],
+        &mut self.qcoeffs.data[..coded_area],
+        &mut self.rcoeffs.data[..coded_area],
+      )
+    }
+  }
+
+  let mut scratch_sm;
+  let mut scratch_md;
+  let mut scratch_lg;
+  let mut scratch_xl;
+  let (residual, coeffs, qcoeffs, rcoeffs) = if tx_area <= 64 {
+    scratch_sm = TxScratch::<64, 64, T::Coeff>::new();
+    scratch_sm.slices_mut(tx_area, coded_tx_area)
+  } else if tx_area <= 256 {
+    scratch_md = TxScratch::<256, 256, T::Coeff>::new();
+    scratch_md.slices_mut(tx_area, coded_tx_area)
+  } else if tx_area <= 1024 {
+    scratch_lg = TxScratch::<1024, 1024, T::Coeff>::new();
+    scratch_lg.slices_mut(tx_area, coded_tx_area)
+  } else {
+    scratch_xl = TxScratch::<{ 64 * 64 }, { 32 * 32 }, T::Coeff>::new();
+    scratch_xl.slices_mut(tx_area, coded_tx_area)
+  };
 
   let (visible_tx_w, visible_tx_h) = clip_visible_bsize(
     (fi.width + xdec) >> xdec,
@@ -2863,11 +2895,7 @@ pub fn encode_tx_block<T: Pixel, W: Writer>(
       &ts.input_tile.planes[p].subregion(area),
       &rec.subregion(area),
     );
-  } else {
-    residual.fill(MaybeUninit::new(0));
   }
-  // SAFETY: `diff()` inits `tx_size.area()` elements when it matches size of `subregion(area)`
-  let residual = unsafe { slice_assume_init_mut(residual) };
 
   forward_transform(
     residual,
@@ -2878,8 +2906,6 @@ pub fn encode_tx_block<T: Pixel, W: Writer>(
     fi.sequence.bit_depth,
     fi.cpu_feature_level,
   );
-  // SAFETY: forward_transform initialized coeffs
-  let coeffs = unsafe { slice_assume_init_mut(coeffs) };
 
   // Look up QM table if enabled and applicable.
   // QM is not applied for identity transforms (IDTX, V_DCT, H_DCT).
@@ -2890,22 +2916,6 @@ pub fn encode_tx_block<T: Pixel, W: Writer>(
     None
   };
   let eob = ts.qc.quantize_with_qm(coeffs, qcoeffs, tx_size, tx_type, qm);
-  // NOTE (measured 2026-07-02): forcing the trellis on for Tune::Ssimulacra2
-  // (libaom's tune runs it with rdmult/32 via sharpness=7) was A/B-measured
-  // at lambda x0.25 and x1.0 on the zenavif rd_gap harness: +0.01% and
-  // +0.21% median ssim2 BD-rate respectively, with butteraugli agreeing.
-  // Re-measured 2026-07-03 with QM-weighted trellis distortion: still
-  // +0.3..0.6% median at 1.66x encode time. Not part of the tune;
-  // `enable_trellis` stays a plain user opt-in. When it IS enabled under
-  // the tune, `fi.qm_weighted_trellis` weights its coefficient distortion
-  // consistently with QM dequant (≈0 ssim2 vs unweighted, softer
-  // butteraugli max).
-  //
-  // NOTE (COEFF_RD_STACK, 2026-07-05): those two measurements were HALF-
-  // stacks — the trellis ran over dead-zone-quantized input (and was
-  // hard-disabled below ~Q80 by its ac_quant gate). `coeff_rd_stack` arms
-  // the composed aom posture instead: flat 0.5-rounding INTO an always-on
-  // scaled-lambda trellis (zenavif docs/COEFF_RD_STACK.md).
   let coeff_stack = fi.coeff_rd_stack();
   let eob = if (fi.config.enable_trellis || coeff_stack.is_some()) && eob > 1 {
     let plane_type = if p == 0 { 0 } else { 1 };
@@ -2915,9 +2925,6 @@ pub fn encode_tx_block<T: Pixel, W: Writer>(
       &ts.qc,
       tx_size,
       tx_type,
-      // The trellis λ follows the enclosing coding block's effective λ
-      // (per-16×16 ssim-rdmult scale when armed — libaom's trellis uses
-      // the same x->rdmult the block RDO does; exact ×1.0 when off).
       fi.lambda * ssim_rdmult_scale(fi, partition_frame_bo, bsize),
       qm,
       fi.qm_weighted_trellis,
@@ -2979,17 +2986,7 @@ pub fn encode_tx_block<T: Pixel, W: Writer>(
     fi.cpu_feature_level,
     qm,
   );
-  // SAFETY: dequantize initialized rcoeffs
-  let rcoeffs = unsafe { slice_assume_init_mut(rcoeffs) };
 
-  // QM ratio composition (`fi.qm_dist_ratio`): accumulate this TX's
-  // QM-weighted and unweighted transform-domain error into the trial's
-  // luma accumulators (reset at `encode_block_post_cdef` entry; consumed
-  // by `compute_distortion`). Runs on the pixel-domain distortion path, so
-  // it must not depend on `rdo_type.needs_tx_dist()`. Identity-transform
-  // TXs (`qm == None` — QM never applies to them) contribute equally to
-  // both sides, i.e. a neutral blend weight. The visible-area gate matches
-  // the tx-dist path: fully-invisible TXs carry no distortion.
   if fi.qm_dist_ratio && p == 0 && visible_tx_w != 0 && visible_tx_h != 0 {
     use crate::quantize::qm_tables::{AOM_QM_BITS, QM_FWD_WEIGHT};
     const ROUND: i64 = 1 << (2 * AOM_QM_BITS - 1);
@@ -3045,22 +3042,6 @@ pub fn encode_tx_block<T: Pixel, W: Writer>(
 
   let tx_dist =
     if rdo_type.needs_tx_dist() && visible_tx_w != 0 && visible_tx_h != 0 {
-      // Store tx-domain distortion of this block
-      // rcoeffs above 32 rows/cols aren't held in the array, because they are
-      // always 0. The first 32x32 is stored first in coeffs so we can iterate
-      // over coeffs and rcoeffs for the first 32 rows/cols. For the
-      // coefficients above 32 rows/cols, we iterate over the rest of coeffs
-      // with the assumption that rcoeff coefficients are zero.
-      //
-      // NOTE (measured 2026-07-03): a QM-weighted variant of this sum —
-      // libaom's av1_block_error_qm under AOM_DIST_METRIC_QM_PSNR, with
-      // tx-domain distortion force-enabled the way aom does for that metric —
-      // was A/B-measured for Tune::Ssimulacra2 on the zenavif rd_gap harness:
-      // the domain switch alone costs +6.07% median ssim2 BD-rate (cdef_dist's
-      // activity masking is worth more than tx-domain SSE), the weighting
-      // recovers −2.57% of it, net +4.47% — REJECTED. The shipped form of the
-      // mechanism is the `fi.qm_dist_ratio` composition above, which keeps
-      // the pixel metric. See zenavif docs/RD_GAP_VS_LIBAOM.md.
       let mut raw_tx_dist = coeffs
         .iter()
         .zip(rcoeffs.iter())
@@ -3084,7 +3065,6 @@ pub fn encode_tx_block<T: Pixel, W: Writer>(
         (raw_tx_dist + tx_dist_scale_rounding_offset) >> tx_dist_scale_bits;
 
       if rdo_type == RDOType::TxDistEstRate {
-        // look up rate and distortion in table
         let estimated_rate =
           estimate_rate(fi.base_q_idx, tx_size, raw_tx_dist);
         w.add_bits_frac(estimated_rate as u32);
@@ -4031,7 +4011,6 @@ pub fn write_tx_blocks<T: Pixel, W: Writer>(
   // qidx == 0 is lossless mode: uses WHT_WHT transform, no quantization
 
   let PlaneConfig { xdec, ydec, .. } = ts.input.planes[1].cfg;
-  let mut ac = Aligned::<[MaybeUninit<i16>; 32 * 32]>::uninit_array();
   let mut partition_has_coeff: bool = false;
   let mut tx_dist = ScaledDistortion::zero();
   let do_chroma =
@@ -4133,7 +4112,9 @@ pub fn write_tx_blocks<T: Pixel, W: Writer>(
   let bw_uv = plane_bsize.width_mi() / uv_tx_size.width_mi();
   let bh_uv = plane_bsize.height_mi() / uv_tx_size.height_mi();
 
+  let mut ac;
   let ac_data = if chroma_mode.is_cfl() {
+    ac = crate::predict::new_ac_buf();
     luma_ac(&mut ac.data, ts, tile_bo, bsize, tx_size, fi)
   } else {
     [].as_slice()
@@ -5377,21 +5358,55 @@ fn encode_tile_group<T: Pixel>(
   // dynamic allocation: once per frame
   let mut cdfs = vec![*initial_cdf; ti.tile_count()];
 
+  let mut tile_me_refs = [false; REF_FRAMES];
+  if fi.frame_type.has_inter() {
+    let mut ref_slot_mask = 0u32;
+    for &rf in inter_cfg.allowed_ref_frames() {
+      // `inter_frame_rdo_mode_decision` skips `LAST3_FRAME` and deduplicates
+      // by frame buffer slot (`fi.ref_frames[...]`).
+      if rf == LAST3_FRAME {
+        continue;
+      }
+      let slot_flag = 1u32 << fi.ref_frames[rf.to_index()];
+      if ref_slot_mask & slot_flag != 0 {
+        continue;
+      }
+      ref_slot_mask |= slot_flag;
+      tile_me_refs[rf.to_index()] = true;
+    }
+  }
+  let tile_access = crate::tiling::TileAccess {
+    rec: true,
+    blocks: true,
+    restoration: true,
+    me_stats: tile_me_refs,
+  };
+
   let (raw_tiles, stats): (Vec<_>, Vec<_>) = ti
-    .tile_iter_mut(fs, &mut blocks)
-    .zip(cdfs.iter_mut())
-    .collect::<Vec<_>>()
-    .into_par_iter()
-    .map(|(mut ctx, cdf)| {
-      #[cfg(feature = "stop")]
-      {
-        encode_tile(fi, &mut ctx.ts, cdf, &mut ctx.tb, inter_cfg, frame_pulse)
-      }
-      #[cfg(not(feature = "stop"))]
-      {
-        encode_tile(fi, &mut ctx.ts, cdf, &mut ctx.tb, inter_cfg)
-      }
-    })
+    .par_map_tiles_with_access_mut(
+      fs,
+      &mut blocks,
+      tile_access,
+      cdfs.iter_mut(),
+      |mut ctx, cdf| {
+        #[cfg(feature = "stop")]
+        {
+          encode_tile(
+            fi,
+            &mut ctx.ts,
+            cdf,
+            &mut ctx.tb,
+            inter_cfg,
+            frame_pulse,
+          )
+        }
+        #[cfg(not(feature = "stop"))]
+        {
+          encode_tile(fi, &mut ctx.ts, cdf, &mut ctx.tb, inter_cfg)
+        }
+      },
+    )
+    .into_iter()
     .collect::<Result<Vec<_>, _>>()?
     .into_iter()
     .unzip();
@@ -5613,10 +5628,9 @@ fn check_lf_queue<T: Pixel>(
 }
 
 #[profiling::function]
-fn encode_tile<'a, T: Pixel>(
-  fi: &FrameInvariants<T>, ts: &'a mut TileStateMut<'_, T>,
-  fc: &'a mut CDFContext, blocks: &'a mut TileBlocksMut<'a>,
-  inter_cfg: &InterConfig,
+fn encode_tile<T: Pixel>(
+  fi: &FrameInvariants<T>, ts: &mut TileStateMut<'_, T>, fc: &mut CDFContext,
+  blocks: &mut TileBlocksMut<'_>, inter_cfg: &InterConfig,
   #[cfg(feature = "stop")] frame_pulse: &dyn how_far::Pulse,
 ) -> Result<(Vec<u8>, EncoderStats), EncoderStatus> {
   let mut enc_stats = EncoderStats::default();

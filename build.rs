@@ -252,11 +252,11 @@ fn main() {
   #[cfg(feature = "asm")]
   {
     if arch == "x86_64" {
-      println!("cargo:rustc-cfg={}", "nasm_x86_64");
+      println!("cargo:rustc-cfg=nasm_x86_64");
       build_nasm_files()
     }
     if arch == "aarch64" {
-      println!("cargo:rustc-cfg={}", "asm_neon");
+      println!("cargo:rustc-cfg=asm_neon");
       build_asm_files()
     }
   }

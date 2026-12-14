@@ -1,7 +1,7 @@
 use crate::Pixel;
 use crate::api::internal::InterConfig;
 use crate::config::EncoderConfig;
-use crate::context::{BlockOffset, FrameBlocks, TileBlockOffset};
+use crate::context::{BlockOffset, TileBlockOffset};
 use crate::cpu_features::CpuFeatureLevel;
 use crate::dist::get_satd;
 use crate::encoder::{
@@ -14,7 +14,6 @@ use crate::predict::{IntraParam, PredictionMode};
 use crate::tiling::{Area, PlaneRegion, TileRect};
 use crate::transform::TxSize;
 use crate::util::Aligned;
-use rayon::iter::*;
 use std::sync::Arc;
 use v_frame::frame::Frame;
 use v_frame::pixel::CastFromPrimitive;
@@ -59,7 +58,7 @@ pub(crate) fn estimate_intra_costs<T: Pixel>(
       // has_top_right/has_bottom_left are provably unreached regardless of
       // `partition`; see `get_intra_edges`). `PARTITION_NONE` is exact, not
       // an approximation (zenrav1e#27).
-      let mut edge_buf = Aligned::uninit_array();
+      let mut edge_buf = Aligned::zeroed();
       let edge_buf = get_intra_edges(
         &mut edge_buf,
         &plane.as_region(),
@@ -104,6 +103,7 @@ pub(crate) fn estimate_intra_costs<T: Pixel>(
         &edge_buf,
         cpu_feature_level,
       );
+      drop(plane_after_prediction_region);
 
       let plane_after_prediction_region =
         plane_after_prediction.region(Area::Rect {
@@ -279,14 +279,17 @@ pub(crate) fn estimate_inter_costs<T: Pixel>(
 pub(crate) fn compute_motion_vectors<T: Pixel>(
   fi: &mut FrameInvariants<T>, fs: &mut FrameState<T>, inter_cfg: &InterConfig,
 ) {
-  let mut blocks = FrameBlocks::new(fi.w_in_b, fi.h_in_b);
-  fi.sequence
-    .tiling
-    .tile_iter_mut(fs, &mut blocks)
-    .collect::<Vec<_>>()
-    .into_par_iter()
-    .for_each(|mut ctx| {
-      let ts = &mut ctx.ts;
-      estimate_tile_motion(fi, ts, inter_cfg);
-    });
+  let mut tested_frames_flags = 0u32;
+  let mut active_refs = [false; crate::partition::REF_FRAMES];
+  for &rf in inter_cfg.allowed_ref_frames() {
+    let frame_flag = 1u32 << fi.ref_frames[rf.to_index()];
+    if tested_frames_flags & frame_flag != 0 {
+      continue;
+    }
+    tested_frames_flags |= frame_flag;
+    active_refs[rf.to_index()] = true;
+  }
+  fi.sequence.tiling.for_each_motion_tile_mut(fs, active_refs, |ts| {
+    estimate_tile_motion(fi, ts, inter_cfg);
+  });
 }

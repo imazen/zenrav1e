@@ -7,8 +7,6 @@
 // Media Patent License 1.0 was not distributed with this source code in the
 // PATENTS file, you can obtain it at www.aomedia.org/license/patent.
 
-use std::mem::MaybeUninit;
-
 use super::*;
 
 use crate::palette::{
@@ -269,11 +267,11 @@ pub struct BlockContext<'a> {
   pub left_tx_context: [u8; MIB_SIZE],
   pub above_coeff_context: [[u8; COEFF_CONTEXT_MAX_WIDTH]; MAX_PLANES],
   pub left_coeff_context: [[u8; MIB_SIZE]; MAX_PLANES],
-  pub blocks: &'a mut TileBlocksMut<'a>,
+  pub blocks: TileBlocksMut<'a>,
 }
 
 impl<'a> BlockContext<'a> {
-  pub fn new(blocks: &'a mut TileBlocksMut<'a>) -> Self {
+  pub fn new(blocks: &'a mut TileBlocksMut<'_>) -> Self {
     BlockContext {
       cdef_coded: false,
       code_deltas: false,
@@ -289,7 +287,7 @@ impl<'a> BlockContext<'a> {
         [0; COEFF_CONTEXT_MAX_WIDTH],
       ],
       left_coeff_context: [[0; MIB_SIZE]; MAX_PLANES],
-      blocks,
+      blocks: blocks.reborrow(),
     }
   }
 
@@ -646,9 +644,25 @@ pub struct CandidateMV {
   pub weight: u32,
 }
 
+#[derive(Default)]
+pub(crate) struct TileIterScratch {
+  pub(crate) rec: Option<Box<dyn std::any::Any + Send + Sync>>,
+  pub(crate) rec_cfgs: Vec<crate::frame::PlaneConfig>,
+  pub(crate) blocks: Vec<Block>,
+  pub(crate) me_stats: Vec<crate::me::MEStats>,
+  pub(crate) restoration: Vec<crate::lrf::RestorationUnit>,
+}
+
+impl Clone for TileIterScratch {
+  fn clone(&self) -> Self {
+    Self::default()
+  }
+}
+
 #[derive(Clone)]
 pub struct FrameBlocks {
   blocks: Box<[Block]>,
+  pub(crate) tile_iter_scratch: TileIterScratch,
   pub cols: usize,
   pub rows: usize,
 }
@@ -657,6 +671,7 @@ impl FrameBlocks {
   pub fn new(cols: usize, rows: usize) -> Self {
     Self {
       blocks: vec![Block::default(); cols * rows].into_boxed_slice(),
+      tile_iter_scratch: TileIterScratch::default(),
       cols,
       rows,
     }
@@ -670,6 +685,23 @@ impl FrameBlocks {
   #[inline(always)]
   pub fn as_tile_blocks_mut(&mut self) -> TileBlocksMut<'_> {
     TileBlocksMut::new(self, 0, 0, self.cols, self.rows)
+  }
+
+  #[inline(always)]
+  pub(crate) fn blocks_slice(&self) -> &[Block] {
+    &self.blocks
+  }
+
+  #[inline(always)]
+  pub(crate) fn blocks_slice_mut(&mut self) -> &mut [Block] {
+    &mut self.blocks
+  }
+
+  #[inline(always)]
+  pub(crate) fn split_parts_mut(
+    &mut self,
+  ) -> (&mut [Block], &mut TileIterScratch) {
+    (&mut self.blocks, &mut self.tile_iter_scratch)
   }
 }
 
@@ -2370,8 +2402,20 @@ impl ContextWriter<'_> {
     tx_size: TxSize, tx_class: TxClass, txs_ctx: usize, plane_type: usize,
     w: &mut W,
   ) {
-    let mut coeff_contexts =
-      Aligned::<[MaybeUninit<i8>; MAX_CODED_TX_SQUARE]>::uninit_array();
+    let area = av1_get_coded_tx_size(tx_size).area();
+    let mut small_ctx;
+    let mut med_ctx;
+    let mut large_ctx;
+    let coeff_ctx_buf: &mut [i8] = if area <= 64 {
+      small_ctx = Aligned::new([0i8; 64]);
+      &mut small_ctx.data
+    } else if area <= 256 {
+      med_ctx = Aligned::new([0i8; 256]);
+      &mut med_ctx.data
+    } else {
+      large_ctx = Aligned::new([0i8; MAX_CODED_TX_SQUARE]);
+      &mut large_ctx.data
+    };
 
     // get_nz_map_contexts sets coeff_contexts contiguously as a parallel array for scan, not in scan order
     let coeff_contexts = self.get_nz_map_contexts(
@@ -2380,7 +2424,7 @@ impl ContextWriter<'_> {
       eob,
       tx_size,
       tx_class,
-      &mut coeff_contexts.data,
+      coeff_ctx_buf,
     );
 
     let bhl = Self::get_txb_bhl(tx_size);
@@ -2395,19 +2439,27 @@ impl ContextWriter<'_> {
       let level = v.abs();
 
       if c == usize::from(eob) - 1 {
-        symbol_with_update!(
-          self,
-          w,
-          cmp::min(u32::cast_from(level), 3) - 1,
-          &self.fc.coeff_base_eob_cdf[txs_ctx][plane_type][coeff_ctx]
-        );
+        let sym = cmp::min(u32::cast_from(level), 3) - 1;
+        let (cdf, idx) =
+          self.fc.coeff_base_eob_mut_idx(txs_ctx, plane_type, coeff_ctx);
+        #[cfg(feature = "desync_finder")]
+        if let Some(map) = self.fc_map.as_ref() {
+          map.lookup(cdf.as_ptr() as usize);
+        }
+        self.fc_log.push_coeff_eob(idx, cdf);
+        w.symbol(sym, cdf);
+        crate::ec::update_cdf(cdf, sym);
       } else {
-        symbol_with_update!(
-          self,
-          w,
-          cmp::min(u32::cast_from(level), 3),
-          &self.fc.coeff_base_cdf[txs_ctx][plane_type][coeff_ctx]
-        );
+        let sym = cmp::min(u32::cast_from(level), 3);
+        let (cdf, idx) =
+          self.fc.coeff_base_mut_idx(txs_ctx, plane_type, coeff_ctx);
+        #[cfg(feature = "desync_finder")]
+        if let Some(map) = self.fc_map.as_ref() {
+          map.lookup(cdf.as_ptr() as usize);
+        }
+        self.fc_log.push_coeff_base(idx, cdf);
+        w.symbol(sym, cdf);
+        crate::ec::update_cdf(cdf, sym);
       }
 
       if level > T::cast_from(NUM_BASE_LEVELS) {
@@ -2420,9 +2472,17 @@ impl ContextWriter<'_> {
             break;
           }
           let k = cmp::min(base_range - idx, T::cast_from(BR_CDF_SIZE - 1));
-          let cdf = &self.fc.coeff_br_cdf
-            [txs_ctx.min(TxSize::TX_32X32 as usize)][plane_type][br_ctx];
-          symbol_with_update!(self, w, u32::cast_from(k), cdf);
+          let br_txs = txs_ctx.min(TxSize::TX_32X32 as usize);
+          let sym = u32::cast_from(k);
+          let (cdf, br_idx) =
+            self.fc.coeff_br_mut_idx(br_txs, plane_type, br_ctx);
+          #[cfg(feature = "desync_finder")]
+          if let Some(map) = self.fc_map.as_ref() {
+            map.lookup(cdf.as_ptr() as usize);
+          }
+          self.fc_log.push_coeff_br(br_idx, cdf);
+          w.symbol(sym, cdf);
+          crate::ec::update_cdf(cdf, sym);
           if k < T::cast_from(BR_CDF_SIZE - 1) {
             break;
           }

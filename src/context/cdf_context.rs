@@ -15,8 +15,13 @@ pub const CDF_LEN_MAX: usize = 16;
 
 #[derive(Clone)]
 pub struct CDFContextCheckpoint {
+  coeff_base: usize,
+  coeff_br: usize,
+  coeff_eob: usize,
   small: usize,
   large: usize,
+  interleaved: usize,
+  seq: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -638,6 +643,592 @@ impl CDFContext {
       phantom: PhantomData,
     }
   }
+
+  #[inline(always)]
+  pub(crate) fn coeff_base_mut_idx(
+    &mut self, txs_ctx: usize, plane_type: usize, coeff_ctx: usize,
+  ) -> (&mut [u16; 4], usize) {
+    let idx =
+      (txs_ctx * PLANE_TYPES + plane_type) * SIG_COEF_CONTEXTS + coeff_ctx;
+    (&mut self.coeff_base_cdf[txs_ctx][plane_type][coeff_ctx], idx)
+  }
+
+  #[inline(always)]
+  pub(crate) fn coeff_base_eob_mut_idx(
+    &mut self, txs_ctx: usize, plane_type: usize, coeff_ctx: usize,
+  ) -> (&mut [u16; 3], usize) {
+    let idx =
+      (txs_ctx * PLANE_TYPES + plane_type) * SIG_COEF_CONTEXTS_EOB + coeff_ctx;
+    (&mut self.coeff_base_eob_cdf[txs_ctx][plane_type][coeff_ctx], idx)
+  }
+
+  #[inline(always)]
+  pub(crate) fn coeff_br_mut_idx(
+    &mut self, txs_ctx: usize, plane_type: usize, br_ctx: usize,
+  ) -> (&mut [u16; BR_CDF_SIZE], usize) {
+    let idx = (txs_ctx * PLANE_TYPES + plane_type) * LEVEL_CONTEXTS + br_ctx;
+    (&mut self.coeff_br_cdf[txs_ctx][plane_type][br_ctx], idx)
+  }
+
+  #[inline(always)]
+  fn resolve_fast_mut<const CDF_LEN: usize>(
+    &mut self, byte_offset: usize,
+  ) -> &mut [u16; CDF_LEN] {
+    debug_assert!(byte_offset.is_multiple_of(2));
+    macro_rules! flat_chunks {
+      ($e:expr, 1) => {
+        std::slice::from_mut(&mut $e)
+      };
+      ($e:expr, 2) => {
+        &mut $e
+      };
+      ($e:expr, 3) => {
+        $e.as_flattened_mut()
+      };
+      ($e:expr, 4) => {
+        $e.as_flattened_mut().as_flattened_mut()
+      };
+    }
+    macro_rules! check {
+      ($field:ident, $dim:tt, $len:literal) => {{
+        const OFF: usize = std::mem::offset_of!(CDFContext, $field);
+        const SIZE: usize = {
+          const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+            std::mem::size_of::<T>()
+          }
+          sz(|c| &c.$field)
+        };
+        const ELEM_BYTES: usize = 2 * $len;
+        let rel = byte_offset.wrapping_sub(OFF);
+        if rel < SIZE && rel.is_multiple_of(ELEM_BYTES) {
+          // `rel < SIZE` and `rel % ELEM_BYTES == 0` prove
+          // `rel / ELEM_BYTES < SIZE / ELEM_BYTES == flat.len()`,
+          // and `CDF_LEN == $len` statically elides the array conversion.
+          let idx = rel / ELEM_BYTES;
+          return flat_chunks!(self.$field, $dim)[idx]
+            .as_mut_slice()
+            .try_into()
+            .unwrap();
+        }
+      }};
+    }
+
+    if CDF_LEN == 4 {
+      check!(coeff_base_cdf, 4, 4);
+      check!(coeff_br_cdf, 4, 4);
+      check!(partition_w8_cdf, 2, 4);
+    } else if CDF_LEN == 3 {
+      check!(coeff_base_eob_cdf, 4, 3);
+      check!(tx_size_cdf, 3, 3);
+      check!(lrf_switchable_cdf, 1, 3);
+    } else if CDF_LEN == 2 {
+      check!(txb_skip_cdf, 3, 2);
+      check!(dc_sign_cdf, 3, 2);
+      check!(eob_extra_cdf, 4, 2);
+      check!(skip_cdfs, 2, 2);
+      check!(txfm_partition_cdf, 2, 2);
+      check!(filter_intra_cdfs, 2, 2);
+      check!(tx_size_8x8_cdf, 2, 2);
+      check!(intra_inter_cdfs, 2, 2);
+      check!(inter_tx_3_cdf, 2, 2);
+    } else if CDF_LEN == 5 {
+      check!(eob_flag_cdf16, 3, 5);
+      check!(intra_tx_2_cdf, 3, 5);
+    } else if CDF_LEN == 6 {
+      check!(eob_flag_cdf32, 3, 6);
+    } else if CDF_LEN == 7 {
+      check!(eob_flag_cdf64, 3, 7);
+      check!(intra_tx_1_cdf, 3, 7);
+      check!(angle_delta_cdf, 2, 7);
+    } else if CDF_LEN == 8 {
+      check!(eob_flag_cdf128, 3, 8);
+      check!(partition_w128_cdf, 2, 8);
+      check!(cfl_sign_cdf, 1, 8);
+      check!(compound_mode_cdf, 2, 8);
+    } else if CDF_LEN == 9 {
+      check!(eob_flag_cdf256, 3, 9);
+    } else if CDF_LEN == 10 {
+      check!(eob_flag_cdf512, 3, 10);
+      check!(partition_cdf, 2, 10);
+    } else if CDF_LEN == 11 {
+      check!(eob_flag_cdf1024, 3, 11);
+    } else if CDF_LEN == 12 {
+      check!(inter_tx_2_cdf, 2, 12);
+    } else if CDF_LEN == 13 {
+      check!(kf_y_cdf, 3, 13);
+      check!(y_mode_cdf, 2, 13);
+      check!(uv_mode_cdf, 2, 13);
+    } else if CDF_LEN == 14 {
+      check!(uv_mode_cfl_cdf, 2, 14);
+    } else if CDF_LEN == 16 {
+      check!(cfl_alpha_cdf, 2, 16);
+      check!(inter_tx_1_cdf, 2, 16);
+    }
+    self.resolve_slice_mut_fallback(byte_offset, CDF_LEN).try_into().unwrap()
+  }
+
+  #[inline(never)]
+  fn rollback_small_other(
+    &mut self, offset: usize, cdf_len: usize, entry: [u16; 4],
+  ) {
+    macro_rules! restore_arr {
+      ($field:ident, 2, $len:literal) => {{
+        const OFF: usize = std::mem::offset_of!(CDFContext, $field);
+        const SIZE: usize = {
+          const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+            std::mem::size_of::<T>()
+          }
+          sz(|c| &c.$field)
+        };
+        let rel = offset.wrapping_sub(OFF);
+        if rel < SIZE && rel.is_multiple_of(2 * $len) {
+          let src: &[u16; $len] = entry[..$len].try_into().unwrap();
+          self.$field[rel / (2 * $len)] = *src;
+          return;
+        }
+      }};
+      ($field:ident, 3, $len:literal) => {{
+        const OFF: usize = std::mem::offset_of!(CDFContext, $field);
+        const SIZE: usize = {
+          const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+            std::mem::size_of::<T>()
+          }
+          sz(|c| &c.$field)
+        };
+        let rel = offset.wrapping_sub(OFF);
+        if rel < SIZE && rel.is_multiple_of(2 * $len) {
+          let src: &[u16; $len] = entry[..$len].try_into().unwrap();
+          self.$field.as_flattened_mut()[rel / (2 * $len)] = *src;
+          return;
+        }
+      }};
+      ($field:ident, 4, $len:literal) => {{
+        const OFF: usize = std::mem::offset_of!(CDFContext, $field);
+        const SIZE: usize = {
+          const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+            std::mem::size_of::<T>()
+          }
+          sz(|c| &c.$field)
+        };
+        let rel = offset.wrapping_sub(OFF);
+        if rel < SIZE && rel.is_multiple_of(2 * $len) {
+          let src: &[u16; $len] = entry[..$len].try_into().unwrap();
+          self.$field.as_flattened_mut().as_flattened_mut()
+            [rel / (2 * $len)] = *src;
+          return;
+        }
+      }};
+    }
+    match cdf_len {
+      2 => {
+        restore_arr!(txb_skip_cdf, 3, 2);
+        restore_arr!(dc_sign_cdf, 3, 2);
+        restore_arr!(eob_extra_cdf, 4, 2);
+        restore_arr!(skip_cdfs, 2, 2);
+        restore_arr!(txfm_partition_cdf, 2, 2);
+        restore_arr!(filter_intra_cdfs, 2, 2);
+        restore_arr!(tx_size_8x8_cdf, 2, 2);
+      }
+      3 => {
+        restore_arr!(tx_size_cdf, 3, 3);
+      }
+      4 => {
+        restore_arr!(partition_w8_cdf, 2, 4);
+      }
+      _ => {}
+    }
+    let dst = self.resolve_slice_mut_fallback(offset, cdf_len);
+    dst.copy_from_slice(&entry[..cdf_len]);
+  }
+
+  #[inline(never)]
+  fn rollback_large_entry(
+    &mut self, offset: usize, cdf_len: usize, entry: &[u16],
+  ) {
+    macro_rules! flat_chunks {
+      ($e:expr, 1) => {
+        std::slice::from_mut(&mut $e)
+      };
+      ($e:expr, 2) => {
+        &mut $e
+      };
+      ($e:expr, 3) => {
+        $e.as_flattened_mut()
+      };
+    }
+    macro_rules! restore_arr {
+      ($field:ident, $dim:tt, $len:literal) => {{
+        const OFF: usize = std::mem::offset_of!(CDFContext, $field);
+        const SIZE: usize = {
+          const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+            std::mem::size_of::<T>()
+          }
+          sz(|c| &c.$field)
+        };
+        let rel = offset.wrapping_sub(OFF);
+        if rel < SIZE && rel.is_multiple_of(2 * $len) {
+          let src: &[u16; $len] = entry[..$len].try_into().unwrap();
+          flat_chunks!(self.$field, $dim)[rel / (2 * $len)] = *src;
+          return;
+        }
+      }};
+    }
+    match cdf_len {
+      5 => {
+        restore_arr!(eob_flag_cdf16, 3, 5);
+        restore_arr!(intra_tx_2_cdf, 3, 5);
+      }
+      6 => restore_arr!(eob_flag_cdf32, 3, 6),
+      7 => {
+        restore_arr!(eob_flag_cdf64, 3, 7);
+        restore_arr!(intra_tx_1_cdf, 3, 7);
+        restore_arr!(angle_delta_cdf, 2, 7);
+      }
+      8 => {
+        restore_arr!(eob_flag_cdf128, 3, 8);
+        restore_arr!(partition_w128_cdf, 2, 8);
+        restore_arr!(cfl_sign_cdf, 1, 8);
+      }
+      9 => restore_arr!(eob_flag_cdf256, 3, 9),
+      10 => {
+        restore_arr!(eob_flag_cdf512, 3, 10);
+        restore_arr!(partition_cdf, 2, 10);
+      }
+      11 => restore_arr!(eob_flag_cdf1024, 3, 11),
+      12 => restore_arr!(inter_tx_2_cdf, 2, 12),
+      13 => {
+        restore_arr!(kf_y_cdf, 3, 13);
+        restore_arr!(y_mode_cdf, 2, 13);
+        restore_arr!(uv_mode_cdf, 2, 13);
+      }
+      14 => restore_arr!(uv_mode_cfl_cdf, 2, 14),
+      16 => {
+        restore_arr!(cfl_alpha_cdf, 2, 16);
+        restore_arr!(inter_tx_1_cdf, 2, 16);
+      }
+      _ => {}
+    }
+    let dst = self.resolve_slice_mut_fallback(offset, cdf_len);
+    dst.copy_from_slice(entry);
+  }
+
+  #[inline(never)]
+  fn resolve_slice_mut_fallback(
+    &mut self, byte_offset: usize, len: usize,
+  ) -> &mut [u16] {
+    debug_assert!(byte_offset.is_multiple_of(2));
+    macro_rules! leaf {
+      ($field:ident, 1) => {{
+        let w = (byte_offset - std::mem::offset_of!(Self, $field)) >> 1;
+        &mut self.$field[w..w + len]
+      }};
+      ($field:ident, 2) => {{
+        let w = (byte_offset - std::mem::offset_of!(Self, $field)) >> 1;
+        &mut self.$field.as_flattened_mut()[w..w + len]
+      }};
+      ($field:ident, 3) => {{
+        let w = (byte_offset - std::mem::offset_of!(Self, $field)) >> 1;
+        &mut self.$field.as_flattened_mut().as_flattened_mut()[w..w + len]
+      }};
+      ($field:ident, 4) => {{
+        let w = (byte_offset - std::mem::offset_of!(Self, $field)) >> 1;
+        &mut self
+          .$field
+          .as_flattened_mut()
+          .as_flattened_mut()
+          .as_flattened_mut()[w..w + len]
+      }};
+    }
+    macro_rules! node {
+      ($split:ident, $lt:expr, $ge:expr) => {
+        if byte_offset < std::mem::offset_of!(Self, $split) {
+          $lt
+        } else {
+          $ge
+        }
+      };
+    }
+    // Balanced binary search over #[repr(C)] CDFContext fields in declaration order.
+    node!(
+      deblock_delta_cdf,
+      node!(
+        palette_uv_mode_cdfs,
+        node!(
+          filter_intra_cdfs,
+          node!(
+            comp_ref_type_cdf,
+            node!(
+              comp_mode_cdf,
+              leaf!(comp_bwd_ref_cdf, 3),
+              node!(
+                comp_ref_cdf,
+                leaf!(comp_mode_cdf, 2),
+                leaf!(comp_ref_cdf, 3)
+              )
+            ),
+            node!(
+              dc_sign_cdf,
+              leaf!(comp_ref_type_cdf, 2),
+              node!(
+                drl_cdfs,
+                leaf!(dc_sign_cdf, 3),
+                node!(
+                  eob_extra_cdf,
+                  leaf!(drl_cdfs, 2),
+                  leaf!(eob_extra_cdf, 4)
+                )
+              )
+            )
+          ),
+          node!(
+            lrf_sgrproj_cdf,
+            node!(
+              intra_inter_cdfs,
+              node!(
+                filter_intra_mode_cdf,
+                leaf!(filter_intra_cdfs, 2),
+                leaf!(filter_intra_mode_cdf, 1)
+              ),
+              node!(
+                intrabc_cdf,
+                leaf!(intra_inter_cdfs, 2),
+                leaf!(intrabc_cdf, 1)
+              )
+            ),
+            node!(
+              newmv_cdf,
+              node!(
+                lrf_wiener_cdf,
+                leaf!(lrf_sgrproj_cdf, 1),
+                leaf!(lrf_wiener_cdf, 1)
+              ),
+              leaf!(newmv_cdf, 2)
+            )
+          )
+        ),
+        node!(
+          zeromv_cdf,
+          node!(
+            skip_cdfs,
+            node!(
+              refmv_cdf,
+              node!(
+                palette_y_mode_cdfs,
+                leaf!(palette_uv_mode_cdfs, 2),
+                leaf!(palette_y_mode_cdfs, 3)
+              ),
+              node!(
+                single_ref_cdfs,
+                leaf!(refmv_cdf, 2),
+                leaf!(single_ref_cdfs, 3)
+              )
+            ),
+            node!(
+              txfm_partition_cdf,
+              node!(txb_skip_cdf, leaf!(skip_cdfs, 2), leaf!(txb_skip_cdf, 3)),
+              leaf!(txfm_partition_cdf, 2)
+            )
+          ),
+          node!(
+            coeff_base_eob_cdf,
+            node!(
+              inter_tx_3_cdf,
+              node!(
+                tx_size_8x8_cdf,
+                leaf!(zeromv_cdf, 2),
+                leaf!(tx_size_8x8_cdf, 2)
+              ),
+              leaf!(inter_tx_3_cdf, 2)
+            ),
+            node!(
+              coeff_base_cdf,
+              node!(
+                tx_size_cdf,
+                node!(
+                  lrf_switchable_cdf,
+                  leaf!(coeff_base_eob_cdf, 4),
+                  leaf!(lrf_switchable_cdf, 1)
+                ),
+                leaf!(tx_size_cdf, 3)
+              ),
+              node!(
+                coeff_br_cdf,
+                leaf!(coeff_base_cdf, 4),
+                leaf!(coeff_br_cdf, 4)
+              )
+            )
+          )
+        )
+      ),
+      node!(
+        compound_mode_cdf,
+        node!(
+          angle_delta_cdf,
+          node!(
+            partition_w8_cdf,
+            node!(
+              delta_q_cdf,
+              node!(
+                deblock_delta_multi_cdf,
+                leaf!(deblock_delta_cdf, 1),
+                leaf!(deblock_delta_multi_cdf, 2)
+              ),
+              leaf!(delta_q_cdf, 1)
+            ),
+            node!(
+              intra_tx_2_cdf,
+              node!(
+                eob_flag_cdf16,
+                leaf!(partition_w8_cdf, 2),
+                leaf!(eob_flag_cdf16, 3)
+              ),
+              node!(
+                eob_flag_cdf32,
+                leaf!(intra_tx_2_cdf, 3),
+                leaf!(eob_flag_cdf32, 3)
+              )
+            )
+          ),
+          node!(
+            palette_uv_size_cdf,
+            node!(
+              intra_tx_1_cdf,
+              node!(
+                eob_flag_cdf64,
+                leaf!(angle_delta_cdf, 2),
+                leaf!(eob_flag_cdf64, 3)
+              ),
+              node!(
+                palette_y_size_cdf,
+                leaf!(intra_tx_1_cdf, 3),
+                leaf!(palette_y_size_cdf, 2)
+              )
+            ),
+            node!(
+              cfl_sign_cdf,
+              node!(
+                palette_y_color_index_cdf,
+                leaf!(palette_uv_size_cdf, 2),
+                node!(
+                  palette_uv_color_index_cdf,
+                  leaf!(palette_y_color_index_cdf, 3),
+                  leaf!(palette_uv_color_index_cdf, 3)
+                )
+              ),
+              leaf!(cfl_sign_cdf, 1)
+            )
+          )
+        ),
+        node!(
+          inter_tx_2_cdf,
+          node!(
+            eob_flag_cdf256,
+            node!(
+              spatial_segmentation_cdfs,
+              node!(
+                eob_flag_cdf128,
+                leaf!(compound_mode_cdf, 2),
+                leaf!(eob_flag_cdf128, 3)
+              ),
+              node!(
+                partition_w128_cdf,
+                leaf!(spatial_segmentation_cdfs, 2),
+                leaf!(partition_w128_cdf, 2)
+              )
+            ),
+            node!(
+              partition_cdf,
+              node!(
+                eob_flag_cdf512,
+                leaf!(eob_flag_cdf256, 3),
+                leaf!(eob_flag_cdf512, 3)
+              ),
+              node!(
+                eob_flag_cdf1024,
+                leaf!(partition_cdf, 2),
+                leaf!(eob_flag_cdf1024, 3)
+              )
+            )
+          ),
+          node!(
+            uv_mode_cfl_cdf,
+            node!(
+              y_mode_cdf,
+              node!(kf_y_cdf, leaf!(inter_tx_2_cdf, 2), leaf!(kf_y_cdf, 3)),
+              node!(uv_mode_cdf, leaf!(y_mode_cdf, 2), leaf!(uv_mode_cdf, 2))
+            ),
+            node!(
+              nmv_context,
+              node!(
+                cfl_alpha_cdf,
+                leaf!(uv_mode_cfl_cdf, 2),
+                node!(
+                  inter_tx_1_cdf,
+                  leaf!(cfl_alpha_cdf, 2),
+                  leaf!(inter_tx_1_cdf, 2)
+                )
+              ),
+              resolve_nmv_slice_mut(
+                &mut self.nmv_context,
+                byte_offset - std::mem::offset_of!(Self, nmv_context),
+                len
+              )
+            )
+          )
+        )
+      )
+    )
+  }
+}
+
+#[inline(always)]
+fn resolve_nmv_slice_mut(
+  nmv: &mut NMVContext, rel_offset: usize, len: usize,
+) -> &mut [u16] {
+  debug_assert!(rel_offset.is_multiple_of(2));
+  let comps_off = std::mem::offset_of!(NMVContext, comps);
+  if rel_offset < comps_off {
+    let w = (rel_offset - std::mem::offset_of!(NMVContext, joints_cdf)) >> 1;
+    return &mut nmv.joints_cdf[w..w + len];
+  }
+  let comp_stride = std::mem::size_of::<NMVComponent>();
+  let comp_rel = rel_offset - comps_off;
+  let (comp, off) = if comp_rel < comp_stride {
+    (&mut nmv.comps[0], comp_rel)
+  } else {
+    (&mut nmv.comps[1], comp_rel - comp_stride)
+  };
+  if off < std::mem::offset_of!(NMVComponent, bits_cdf) {
+    if off < std::mem::offset_of!(NMVComponent, hp_cdf) {
+      if off < std::mem::offset_of!(NMVComponent, class0_hp_cdf) {
+        let w = (off - std::mem::offset_of!(NMVComponent, sign_cdf)) >> 1;
+        &mut comp.sign_cdf[w..w + len]
+      } else {
+        let w = (off - std::mem::offset_of!(NMVComponent, class0_hp_cdf)) >> 1;
+        &mut comp.class0_hp_cdf[w..w + len]
+      }
+    } else if off < std::mem::offset_of!(NMVComponent, class0_cdf) {
+      let w = (off - std::mem::offset_of!(NMVComponent, hp_cdf)) >> 1;
+      &mut comp.hp_cdf[w..w + len]
+    } else {
+      let w = (off - std::mem::offset_of!(NMVComponent, class0_cdf)) >> 1;
+      &mut comp.class0_cdf[w..w + len]
+    }
+  } else if off < std::mem::offset_of!(NMVComponent, fp_cdf) {
+    if off < std::mem::offset_of!(NMVComponent, class0_fp_cdf) {
+      let w = (off - std::mem::offset_of!(NMVComponent, bits_cdf)) >> 1;
+      &mut comp.bits_cdf.as_flattened_mut()[w..w + len]
+    } else {
+      let w = (off - std::mem::offset_of!(NMVComponent, class0_fp_cdf)) >> 1;
+      &mut comp.class0_fp_cdf.as_flattened_mut()[w..w + len]
+    }
+  } else if off < std::mem::offset_of!(NMVComponent, classes_cdf) {
+    let w = (off - std::mem::offset_of!(NMVComponent, fp_cdf)) >> 1;
+    &mut comp.fp_cdf[w..w + len]
+  } else {
+    let w = (off - std::mem::offset_of!(NMVComponent, classes_cdf)) >> 1;
+    &mut comp.classes_cdf[w..w + len]
+  }
 }
 
 impl fmt::Debug for CDFContext {
@@ -670,6 +1261,25 @@ macro_rules! symbol_with_update {
   };
 }
 
+#[allow(unused_macros)]
+macro_rules! symbol_with_update_direct {
+  ($self:ident, $w:ident, $s:expr, $cdf_and_off:expr) => {{
+    let (cdf, off) = $cdf_and_off;
+    #[cfg(feature = "desync_finder")]
+    let _cdf_ptr = cdf.as_ptr() as usize;
+    let sym = $s;
+    $self.fc_log.push_slice(cdf, off);
+    $w.symbol(sym, cdf);
+    crate::ec::update_cdf(cdf, sym);
+    #[cfg(feature = "desync_finder")]
+    {
+      if let Some(map) = $self.fc_map.as_ref() {
+        map.lookup(_cdf_ptr);
+      }
+    }
+  }};
+}
+
 #[derive(Clone)]
 pub struct ContextWriterCheckpoint {
   pub fc: CDFContextCheckpoint,
@@ -697,82 +1307,79 @@ pub struct ContextWriterCheckpoint {
 /// constant defaults, which is why luma-only palette streams never hit it).
 struct CDFContextLogPartition<const ENTRY_LEN: usize> {
   pub data: Vec<[u16; ENTRY_LEN]>,
+  pub seq: Vec<u32>,
 }
 
 impl<const ENTRY_LEN: usize> CDFContextLogPartition<ENTRY_LEN> {
   fn new(capacity: usize) -> Self {
-    Self { data: Vec::with_capacity(capacity) }
+    Self {
+      data: Vec::with_capacity(capacity),
+      seq: Vec::with_capacity(capacity),
+    }
   }
   #[inline(always)]
-  fn push<const CDF_LEN: usize>(
-    &mut self, fc: &mut CDFContext, cdf: CDFOffset<CDF_LEN>,
-  ) -> &mut [u16; CDF_LEN] {
-    // (The hard compile-time bound lives in `CDFContextLog::push`, which
-    // knows the partition dispatch; this debug_assert covers direct
-    // callers. Both partition monomorphizations exist for every CDF_LEN,
-    // so an unconditional const assert here would fire for the
-    // unreachable small-partition instantiations.)
+  fn push_slice<const CDF_LEN: usize>(
+    &mut self, slice: &[u16; CDF_LEN], byte_offset: usize, seq: u32,
+  ) {
+    debug_assert!(CDF_LEN + 2 <= ENTRY_LEN);
+    debug_assert!(byte_offset <= <u16>::MAX.into());
+    let mut entry = [0u16; ENTRY_LEN];
+    entry[..CDF_LEN].copy_from_slice(slice);
+    entry[ENTRY_LEN - 2] = byte_offset as u16;
+    entry[ENTRY_LEN - 1] = CDF_LEN as u16;
+    self.data.push(entry);
+    self.seq.push(seq);
+  }
+  #[inline(always)]
+  fn push<'a, const CDF_LEN: usize>(
+    &mut self, fc: &'a mut CDFContext, cdf: CDFOffset<CDF_LEN>, seq: u32,
+  ) -> &'a mut [u16; CDF_LEN] {
     debug_assert!(CDF_LEN + 2 <= ENTRY_LEN);
     debug_assert!(cdf.offset <= <u16>::MAX.into());
-    // SAFETY: Maintain an invariant of non-zero spare capacity, so that
-    // branching may be deferred until writes are issued. Benchmarks indicate
-    // this is faster than first testing capacity and possibly reallocating.
-    unsafe {
-      let len = self.data.len();
-      let new_len = len + 1;
-      let capacity = self.data.capacity();
-      debug_assert!(new_len <= capacity);
-      let dst = self.data.as_mut_ptr().add(len) as *mut u16;
-      let base = fc as *mut _ as *mut u8;
-      let src = base.add(cdf.offset) as *const u16;
-      // Exact-length snapshot: never read (or later restore) bytes beyond
-      // this CDF — see the partition doc comment.
-      dst.copy_from_nonoverlapping(src, CDF_LEN);
-      *dst.add(ENTRY_LEN - 2) = cdf.offset as u16;
-      *dst.add(ENTRY_LEN - 1) = CDF_LEN as u16;
-      self.data.set_len(new_len);
-      if ENTRY_LEN > capacity.wrapping_sub(new_len) {
-        self.data.reserve(ENTRY_LEN);
-      }
-      let cdf = base.add(cdf.offset) as *mut [u16; CDF_LEN];
-      &mut *cdf
-    }
+    let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
+    self.push_slice(slice, cdf.offset, seq);
+    slice
   }
   #[inline(always)]
-  fn rollback(&mut self, fc: &mut CDFContext, checkpoint: usize) {
-    let base = fc as *mut _ as *mut u8;
-    let mut len = self.data.len();
-    // SAFETY: We use unchecked pointers here for performance.
-    // Since we know the length, we can ensure not to go OOB.
-    unsafe {
-      let mut src = self.data.as_mut_ptr().add(len);
-      while len > checkpoint {
-        len -= 1;
-        src = src.sub(1);
-        let src = src as *mut u16;
-        let offset = *src.add(ENTRY_LEN - 2) as usize;
-        let cdf_len = *src.add(ENTRY_LEN - 1) as usize;
-        debug_assert!(cdf_len + 2 <= ENTRY_LEN);
-        let dst = base.add(offset) as *mut u16;
-        dst.copy_from_nonoverlapping(src, cdf_len);
-      }
-      self.data.set_len(len);
-    }
+  fn truncate(&mut self, len: usize) {
+    self.data.truncate(len);
+    self.seq.truncate(len);
+  }
+  fn clear(&mut self) {
+    self.data.clear();
+    self.seq.clear();
   }
 }
 
 const CDF_LEN_SMALL: usize = 4;
 
+enum InterleavedEntry {
+  CoeffBase { idx: u16, vals: [u16; 4] },
+  CoeffBr { idx: u16, vals: [u16; BR_CDF_SIZE] },
+  CoeffEob { idx: u16, vals: [u16; 3] },
+  Generic { offset: u16, len: u16, vals: [u16; CDF_LEN_MAX] },
+}
+
 pub struct CDFContextLog {
+  seq: u32,
+  coeff_base: Vec<(u16, [u16; 4])>,
+  coeff_br: Vec<(u16, [u16; BR_CDF_SIZE])>,
+  coeff_eob: Vec<(u16, [u16; 3])>,
   small: CDFContextLogPartition<{ CDF_LEN_SMALL + 2 }>,
   large: CDFContextLogPartition<{ CDF_LEN_MAX + 2 }>,
+  interleaved: Vec<InterleavedEntry>,
 }
 
 impl Default for CDFContextLog {
   fn default() -> Self {
     Self {
-      small: CDFContextLogPartition::new(1 << 16),
+      seq: 0,
+      coeff_base: Vec::with_capacity(1 << 16),
+      coeff_br: Vec::with_capacity(1 << 13),
+      coeff_eob: Vec::with_capacity(1 << 12),
+      small: CDFContextLogPartition::new(1 << 13),
       large: CDFContextLogPartition::new(1 << 9),
+      interleaved: Vec::new(),
     }
   }
 }
@@ -780,14 +1387,138 @@ impl Default for CDFContextLog {
 impl CDFContextLog {
   fn checkpoint(&self) -> CDFContextCheckpoint {
     CDFContextCheckpoint {
+      coeff_base: self.coeff_base.len(),
+      coeff_br: self.coeff_br.len(),
+      coeff_eob: self.coeff_eob.len(),
       small: self.small.data.len(),
       large: self.large.data.len(),
+      interleaved: self.interleaved.len(),
+      seq: self.seq,
     }
   }
   #[inline(always)]
-  pub fn push<const CDF_LEN: usize>(
-    &mut self, fc: &mut CDFContext, cdf: CDFOffset<CDF_LEN>,
-  ) -> &mut [u16; CDF_LEN] {
+  fn next_seq(&mut self) -> u32 {
+    self.seq += 1;
+    self.seq
+  }
+  #[cold]
+  #[inline(never)]
+  fn push_interleaved_coeff_base(&mut self, idx: usize, cdf: &[u16; 4]) {
+    self
+      .interleaved
+      .push(InterleavedEntry::CoeffBase { idx: idx as u16, vals: *cdf });
+  }
+  #[cold]
+  #[inline(never)]
+  fn push_interleaved_coeff_br(
+    &mut self, idx: usize, cdf: &[u16; BR_CDF_SIZE],
+  ) {
+    self
+      .interleaved
+      .push(InterleavedEntry::CoeffBr { idx: idx as u16, vals: *cdf });
+  }
+  #[cold]
+  #[inline(never)]
+  fn push_interleaved_coeff_eob(&mut self, idx: usize, cdf: &[u16; 3]) {
+    self
+      .interleaved
+      .push(InterleavedEntry::CoeffEob { idx: idx as u16, vals: *cdf });
+  }
+  #[cold]
+  #[inline(never)]
+  fn push_interleaved_generic<'a, const CDF_LEN: usize>(
+    &mut self, fc: &'a mut CDFContext, cdf: CDFOffset<CDF_LEN>,
+  ) -> &'a mut [u16; CDF_LEN] {
+    debug_assert!(CDF_LEN <= CDF_LEN_MAX);
+    debug_assert!(cdf.offset <= <u16>::MAX.into());
+    let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
+    let mut vals = [0u16; CDF_LEN_MAX];
+    vals[..CDF_LEN].copy_from_slice(slice);
+    self.interleaved.push(InterleavedEntry::Generic {
+      offset: cdf.offset as u16,
+      len: CDF_LEN as u16,
+      vals,
+    });
+    slice
+  }
+  #[cold]
+  #[inline(never)]
+  fn push_coeff_from_generic<'a, const CDF_LEN: usize>(
+    &mut self, fc: &'a mut CDFContext, cdf: CDFOffset<CDF_LEN>,
+  ) -> &'a mut [u16; CDF_LEN] {
+    const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+      std::mem::size_of::<T>()
+    }
+    const COEFF_EOB_OFF: usize =
+      std::mem::offset_of!(CDFContext, coeff_base_eob_cdf);
+    const COEFF_EOB_SIZE: usize = sz(|c| &c.coeff_base_eob_cdf);
+    const COEFF_BASE_OFF: usize =
+      std::mem::offset_of!(CDFContext, coeff_base_cdf);
+    const COEFF_BASE_SIZE: usize = sz(|c| &c.coeff_base_cdf);
+    const COEFF_BR_OFF: usize = std::mem::offset_of!(CDFContext, coeff_br_cdf);
+    const COEFF_BR_SIZE: usize = sz(|c| &c.coeff_br_cdf);
+
+    if CDF_LEN == 4 {
+      let rel_base = cdf.offset.wrapping_sub(COEFF_BASE_OFF);
+      if rel_base < COEFF_BASE_SIZE && (rel_base & 7) == 0 {
+        let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
+        self.coeff_base.push((
+          (rel_base >> 3) as u16,
+          [slice[0], slice[1], slice[2], slice[3]],
+        ));
+        return slice;
+      }
+      let rel_br = cdf.offset.wrapping_sub(COEFF_BR_OFF);
+      if rel_br < COEFF_BR_SIZE && (rel_br & 7) == 0 {
+        let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
+        self.coeff_br.push((
+          (rel_br >> 3) as u16,
+          [slice[0], slice[1], slice[2], slice[3]],
+        ));
+        return slice;
+      }
+    } else if CDF_LEN == 3 {
+      let rel_eob = cdf.offset.wrapping_sub(COEFF_EOB_OFF);
+      if rel_eob < COEFF_EOB_SIZE && rel_eob.is_multiple_of(6) {
+        let slice = fc.resolve_fast_mut::<CDF_LEN>(cdf.offset);
+        self
+          .coeff_eob
+          .push(((rel_eob / 6) as u16, [slice[0], slice[1], slice[2]]));
+        return slice;
+      }
+    }
+    self.push_interleaved_generic(fc, cdf)
+  }
+  #[inline(always)]
+  pub(crate) fn push_coeff_base(&mut self, idx: usize, cdf: &[u16; 4]) {
+    if self.interleaved.is_empty() {
+      self.coeff_base.push((idx as u16, *cdf));
+    } else {
+      self.push_interleaved_coeff_base(idx, cdf);
+    }
+  }
+  #[inline(always)]
+  pub(crate) fn push_coeff_br(
+    &mut self, idx: usize, cdf: &[u16; BR_CDF_SIZE],
+  ) {
+    if self.interleaved.is_empty() {
+      self.coeff_br.push((idx as u16, *cdf));
+    } else {
+      self.push_interleaved_coeff_br(idx, cdf);
+    }
+  }
+  #[inline(always)]
+  pub(crate) fn push_coeff_eob(&mut self, idx: usize, cdf: &[u16; 3]) {
+    if self.interleaved.is_empty() {
+      self.coeff_eob.push((idx as u16, *cdf));
+    } else {
+      self.push_interleaved_coeff_eob(idx, cdf);
+    }
+  }
+  #[inline(always)]
+  pub fn push<'a, const CDF_LEN: usize>(
+    &mut self, fc: &'a mut CDFContext, cdf: CDFOffset<CDF_LEN>,
+  ) -> &'a mut [u16; CDF_LEN] {
     // Hard compile-time bounds (corruption-class guards, zero runtime
     // cost): every CDF length must fit its partition's entry (payload +
     // offset + length words), and every CDF offset in the context must
@@ -804,22 +1535,153 @@ impl CDFContextLog {
       );
       assert!(size_of::<CDFContext>() <= <u16>::MAX as usize);
     }
-    if CDF_LEN <= CDF_LEN_SMALL {
-      self.small.push(fc, cdf)
-    } else {
-      self.large.push(fc, cdf)
+    if !self.interleaved.is_empty() {
+      return self.push_interleaved_generic(fc, cdf);
     }
+    const fn sz<T>(_f: fn(&CDFContext) -> &T) -> usize {
+      std::mem::size_of::<T>()
+    }
+    const COEFF_EOB_OFF: usize =
+      std::mem::offset_of!(CDFContext, coeff_base_eob_cdf);
+    const COEFF_EOB_SIZE: usize = sz(|c| &c.coeff_base_eob_cdf);
+    const COEFF_BASE_OFF: usize =
+      std::mem::offset_of!(CDFContext, coeff_base_cdf);
+    const COEFF_BASE_SIZE: usize = sz(|c| &c.coeff_base_cdf);
+    const COEFF_BR_OFF: usize = std::mem::offset_of!(CDFContext, coeff_br_cdf);
+    const COEFF_BR_SIZE: usize = sz(|c| &c.coeff_br_cdf);
+
+    let start = cdf.offset;
+    let end = start + 2 * CDF_LEN;
+    if (end > COEFF_EOB_OFF && start < COEFF_EOB_OFF + COEFF_EOB_SIZE)
+      || (end > COEFF_BASE_OFF && start < COEFF_BASE_OFF + COEFF_BASE_SIZE)
+      || (end > COEFF_BR_OFF && start < COEFF_BR_OFF + COEFF_BR_SIZE)
+    {
+      return self.push_coeff_from_generic(fc, cdf);
+    }
+    let seq = self.next_seq();
+    if CDF_LEN <= CDF_LEN_SMALL {
+      self.small.push(fc, cdf, seq)
+    } else {
+      self.large.push(fc, cdf, seq)
+    }
+  }
+  #[inline(always)]
+  fn rollback_small_one(
+    fc: &mut CDFContext, entry: &[u16; CDF_LEN_SMALL + 2],
+  ) {
+    let offset = entry[CDF_LEN_SMALL] as usize;
+    let cdf_len = entry[CDF_LEN_SMALL + 1] as usize;
+    debug_assert!(cdf_len <= CDF_LEN_SMALL);
+    fc.rollback_small_other(
+      offset,
+      cdf_len,
+      [entry[0], entry[1], entry[2], entry[3]],
+    );
+  }
+  #[inline(always)]
+  fn rollback_large_one(fc: &mut CDFContext, entry: &[u16; CDF_LEN_MAX + 2]) {
+    let offset = entry[CDF_LEN_MAX] as usize;
+    let cdf_len = entry[CDF_LEN_MAX + 1] as usize;
+    debug_assert!(cdf_len <= CDF_LEN_MAX);
+    fc.rollback_large_entry(offset, cdf_len, &entry[..cdf_len]);
+  }
+  #[cold]
+  #[inline(never)]
+  fn rollback_interleaved_tail(
+    &mut self, fc: &mut CDFContext, checkpoint: usize,
+  ) {
+    for item in self.interleaved[checkpoint..].iter().rev() {
+      match item {
+        InterleavedEntry::CoeffBase { idx, vals } => {
+          fc.coeff_base_cdf.as_flattened_mut().as_flattened_mut()
+            [*idx as usize] = *vals;
+        }
+        InterleavedEntry::CoeffBr { idx, vals } => {
+          fc.coeff_br_cdf.as_flattened_mut().as_flattened_mut()
+            [*idx as usize] = *vals;
+        }
+        InterleavedEntry::CoeffEob { idx, vals } => {
+          fc.coeff_base_eob_cdf.as_flattened_mut().as_flattened_mut()
+            [*idx as usize] = *vals;
+        }
+        InterleavedEntry::Generic { offset, len, vals } => {
+          let offset = *offset as usize;
+          let len = *len as usize;
+          if len <= CDF_LEN_SMALL {
+            fc.rollback_small_other(
+              offset,
+              len,
+              [vals[0], vals[1], vals[2], vals[3]],
+            );
+          } else {
+            fc.rollback_large_entry(offset, len, &vals[..len]);
+          }
+        }
+      }
+    }
+    self.interleaved.truncate(checkpoint);
   }
   #[inline(always)]
   pub fn rollback(
     &mut self, fc: &mut CDFContext, checkpoint: &CDFContextCheckpoint,
   ) {
-    self.small.rollback(fc, checkpoint.small);
-    self.large.rollback(fc, checkpoint.large);
+    if self.interleaved.len() > checkpoint.interleaved {
+      self.rollback_interleaved_tail(fc, checkpoint.interleaved);
+    }
+
+    if self.coeff_base.len() > checkpoint.coeff_base {
+      let base_flat = fc.coeff_base_cdf.as_flattened_mut().as_flattened_mut();
+      for &(idx, vals) in self.coeff_base[checkpoint.coeff_base..].iter().rev()
+      {
+        base_flat[idx as usize] = vals;
+      }
+      self.coeff_base.truncate(checkpoint.coeff_base);
+    }
+    if self.coeff_br.len() > checkpoint.coeff_br {
+      let br_flat = fc.coeff_br_cdf.as_flattened_mut().as_flattened_mut();
+      for &(idx, vals) in self.coeff_br[checkpoint.coeff_br..].iter().rev() {
+        br_flat[idx as usize] = vals;
+      }
+      self.coeff_br.truncate(checkpoint.coeff_br);
+    }
+    if self.coeff_eob.len() > checkpoint.coeff_eob {
+      let eob_flat =
+        fc.coeff_base_eob_cdf.as_flattened_mut().as_flattened_mut();
+      for &(idx, vals) in self.coeff_eob[checkpoint.coeff_eob..].iter().rev() {
+        eob_flat[idx as usize] = vals;
+      }
+      self.coeff_eob.truncate(checkpoint.coeff_eob);
+    }
+
+    let mut i_small = self.small.data.len();
+    let mut i_large = self.large.data.len();
+    while i_small > checkpoint.small && i_large > checkpoint.large {
+      if self.small.seq[i_small - 1] >= self.large.seq[i_large - 1] {
+        i_small -= 1;
+        Self::rollback_small_one(fc, &self.small.data[i_small]);
+      } else {
+        i_large -= 1;
+        Self::rollback_large_one(fc, &self.large.data[i_large]);
+      }
+    }
+    for entry in self.small.data[checkpoint.small..i_small].iter().rev() {
+      Self::rollback_small_one(fc, entry);
+    }
+    for entry in self.large.data[checkpoint.large..i_large].iter().rev() {
+      Self::rollback_large_one(fc, entry);
+    }
+    self.small.truncate(checkpoint.small);
+    self.large.truncate(checkpoint.large);
+    self.seq = checkpoint.seq;
   }
   pub fn clear(&mut self) {
-    self.small.data.clear();
-    self.large.data.clear();
+    self.seq = 0;
+    self.coeff_base.clear();
+    self.coeff_br.clear();
+    self.coeff_eob.clear();
+    self.small.clear();
+    self.large.clear();
+    self.interleaved.clear();
   }
 }
 
@@ -941,5 +1803,264 @@ mod test {
       uv_default,
       "sanity: the UV row was actually modified mid-log"
     );
+  }
+
+  #[test]
+  fn cdf_resolve_covers_all_fields() {
+    let mut fc = Box::new(CDFContext::new(50));
+    let mut log = CDFContextLog::default();
+    let cp = log.checkpoint();
+
+    macro_rules! check_cdf {
+      ($arr:expr) => {{
+        let off = fc.offset(&$arr);
+        let orig = $arr;
+        {
+          let pushed = log.push(&mut fc, off);
+          pushed[0] = pushed[0].wrapping_add(123);
+        }
+        std::assert_ne!($arr, orig);
+        log.rollback(&mut fc, &cp);
+        std::assert_eq!($arr, orig);
+      }};
+    }
+
+    check_cdf!(fc.comp_bwd_ref_cdf[0][0]);
+    check_cdf!(fc.comp_mode_cdf[0]);
+    check_cdf!(fc.comp_ref_cdf[0][0]);
+    check_cdf!(fc.comp_ref_type_cdf[0]);
+    check_cdf!(fc.dc_sign_cdf[0][0]);
+    check_cdf!(fc.drl_cdfs[0]);
+    check_cdf!(fc.eob_extra_cdf[0][0][0]);
+    check_cdf!(fc.filter_intra_cdfs[0]);
+    check_cdf!(fc.filter_intra_mode_cdf);
+    check_cdf!(fc.intra_inter_cdfs[0]);
+    check_cdf!(fc.intrabc_cdf);
+    check_cdf!(fc.lrf_sgrproj_cdf);
+    check_cdf!(fc.lrf_wiener_cdf);
+    check_cdf!(fc.newmv_cdf[0]);
+    check_cdf!(fc.palette_uv_mode_cdfs[0]);
+    check_cdf!(fc.palette_y_mode_cdfs[0][0]);
+    check_cdf!(fc.refmv_cdf[0]);
+    check_cdf!(fc.single_ref_cdfs[0][0]);
+    check_cdf!(fc.skip_cdfs[0]);
+    check_cdf!(fc.txb_skip_cdf[0][0]);
+    check_cdf!(fc.txfm_partition_cdf[0]);
+    check_cdf!(fc.zeromv_cdf[0]);
+    check_cdf!(fc.tx_size_8x8_cdf[0]);
+    check_cdf!(fc.inter_tx_3_cdf[0]);
+    check_cdf!(fc.coeff_base_eob_cdf[0][0][0]);
+    check_cdf!(fc.lrf_switchable_cdf);
+    check_cdf!(fc.tx_size_cdf[0][0]);
+    check_cdf!(fc.coeff_base_cdf[0][0][0]);
+    check_cdf!(fc.coeff_br_cdf[0][0][0]);
+    check_cdf!(fc.deblock_delta_cdf);
+    check_cdf!(fc.deblock_delta_multi_cdf[0]);
+    check_cdf!(fc.delta_q_cdf);
+    check_cdf!(fc.partition_w8_cdf[0]);
+    check_cdf!(fc.eob_flag_cdf16[0][0]);
+    check_cdf!(fc.intra_tx_2_cdf[0][0]);
+    check_cdf!(fc.eob_flag_cdf32[0][0]);
+    check_cdf!(fc.angle_delta_cdf[0]);
+    check_cdf!(fc.eob_flag_cdf64[0][0]);
+    check_cdf!(fc.intra_tx_1_cdf[0][0]);
+    check_cdf!(fc.palette_y_size_cdf[0]);
+    check_cdf!(fc.palette_uv_size_cdf[0]);
+    check_cdf!(fc.palette_y_color_index_cdf[6][4]);
+    check_cdf!(fc.palette_uv_color_index_cdf[6][4]);
+    check_cdf!(fc.cfl_sign_cdf);
+    check_cdf!(fc.compound_mode_cdf[0]);
+    check_cdf!(fc.eob_flag_cdf128[0][0]);
+    check_cdf!(fc.spatial_segmentation_cdfs[0]);
+    check_cdf!(fc.partition_w128_cdf[0]);
+    check_cdf!(fc.eob_flag_cdf256[0][0]);
+    check_cdf!(fc.eob_flag_cdf512[0][0]);
+    check_cdf!(fc.partition_cdf[0]);
+    check_cdf!(fc.eob_flag_cdf1024[0][0]);
+    check_cdf!(fc.inter_tx_2_cdf[0]);
+    check_cdf!(fc.kf_y_cdf[0][0]);
+    check_cdf!(fc.y_mode_cdf[0]);
+    check_cdf!(fc.uv_mode_cdf[0]);
+    check_cdf!(fc.uv_mode_cfl_cdf[0]);
+    check_cdf!(fc.cfl_alpha_cdf[0]);
+    check_cdf!(fc.inter_tx_1_cdf[0]);
+    check_cdf!(fc.nmv_context.joints_cdf);
+    for i in 0..2 {
+      check_cdf!(fc.nmv_context.comps[i].sign_cdf);
+      check_cdf!(fc.nmv_context.comps[i].class0_hp_cdf);
+      check_cdf!(fc.nmv_context.comps[i].hp_cdf);
+      check_cdf!(fc.nmv_context.comps[i].class0_cdf);
+      check_cdf!(fc.nmv_context.comps[i].bits_cdf[0]);
+      check_cdf!(fc.nmv_context.comps[i].class0_fp_cdf[0]);
+      check_cdf!(fc.nmv_context.comps[i].fp_cdf);
+      check_cdf!(fc.nmv_context.comps[i].classes_cdf);
+    }
+  }
+
+  #[test]
+  fn cdf_log_rollback_partial_coeff_base_preserves_trailing_words() {
+    let mut fc = Box::new(CDFContext::new(50));
+    let mut log = CDFContextLog::default();
+    let cp = log.checkpoint();
+
+    fc.coeff_base_cdf[0][0][0] = [111, 222, 333, 444];
+    {
+      let partial: *const [u16; 2] =
+        fc.coeff_base_cdf[0][0][0].first_chunk::<2>().unwrap();
+      let off = fc.offset(partial);
+      let cdf = log.push(&mut fc, off);
+      cdf[0] = 999;
+      cdf[1] = 888;
+    }
+    // Modify the trailing two words outside the 2-word snapshot after pushing.
+    fc.coeff_base_cdf[0][0][0][2] = 555;
+    fc.coeff_base_cdf[0][0][0][3] = 666;
+
+    log.rollback(&mut fc, &cp);
+    std::assert_eq!(
+      fc.coeff_base_cdf[0][0][0],
+      [111, 222, 555, 666],
+      "2-word rollback must restore only the saved prefix and preserve trailing words"
+    );
+  }
+
+  #[test]
+  fn cdf_log_rollback_unaligned_coeff_base_slice() {
+    let mut fc = Box::new(CDFContext::new(50));
+    let mut log = CDFContextLog::default();
+    let cp = log.checkpoint();
+
+    fc.coeff_base_cdf[0][0][0] = [10, 11, 12, 13];
+    fc.coeff_base_cdf[0][0][1] = [14, 15, 16, 17];
+    {
+      let unaligned: &[u16; 4] =
+        fc.coeff_base_cdf[0][0].as_flattened()[1..5].try_into().unwrap();
+      let off = fc.offset(unaligned);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [90, 91, 92, 93];
+    }
+    std::assert_eq!(fc.coeff_base_cdf[0][0][0], [10, 90, 91, 92]);
+    std::assert_eq!(fc.coeff_base_cdf[0][0][1], [93, 15, 16, 17]);
+
+    log.rollback(&mut fc, &cp);
+    std::assert_eq!(fc.coeff_base_cdf[0][0][0], [10, 11, 12, 13]);
+    std::assert_eq!(fc.coeff_base_cdf[0][0][1], [14, 15, 16, 17]);
+  }
+
+  #[test]
+  fn cdf_log_rollback_interleaved_coeff_and_generic_lifo() {
+    let mut fc = Box::new(CDFContext::new(50));
+    let mut log = CDFContextLog::default();
+    let cp = log.checkpoint();
+
+    fc.coeff_base_cdf[0][0][0] = [10, 20, 30, 40];
+    // 1. Specialized push_coeff_base saves [10, 20, 30, 40], mutates to [11, 21, 31, 41].
+    {
+      let (cdf, idx) = fc.coeff_base_mut_idx(0, 0, 0);
+      log.push_coeff_base(idx, cdf);
+      *cdf = [11, 21, 31, 41];
+    }
+    // 2. Generic push() on same row saves [11, 21, 31, 41], mutates to [99, 98, 97, 96].
+    {
+      let off = fc.offset(&fc.coeff_base_cdf[0][0][0]);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [99, 98, 97, 96];
+    }
+
+    // Rollback must replay step 2 ([11,21,31,41]) BEFORE step 1 ([10,20,30,40]).
+    log.rollback(&mut fc, &cp);
+    std::assert_eq!(fc.coeff_base_cdf[0][0][0], [10, 20, 30, 40]);
+
+    // Case B: push_coeff_base -> 2-word partial push -> push_coeff_base -> rollback.
+    let cp2 = log.checkpoint();
+    fc.coeff_base_cdf[0][0][0] = [10, 20, 30, 40];
+    {
+      let (cdf, idx) = fc.coeff_base_mut_idx(0, 0, 0);
+      log.push_coeff_base(idx, cdf);
+      *cdf = [11, 21, 31, 41];
+    }
+    {
+      let partial: *const [u16; 2] =
+        fc.coeff_base_cdf[0][0][0].first_chunk::<2>().unwrap();
+      let off = fc.offset(partial);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [77, 88];
+    }
+    {
+      let (cdf, idx) = fc.coeff_base_mut_idx(0, 0, 0);
+      log.push_coeff_base(idx, cdf);
+      *cdf = [99, 98, 97, 96];
+    }
+    log.rollback(&mut fc, &cp2);
+    std::assert_eq!(fc.coeff_base_cdf[0][0][0], [10, 20, 30, 40]);
+
+    // Case C: interleaved small + large on overlapping non-coeff words -> rollback.
+    let cp3 = log.checkpoint();
+    let orig_part = fc.partition_cdf[0];
+    {
+      let sub: *const [u16; 2] =
+        fc.partition_cdf[0].first_chunk::<2>().unwrap();
+      let off = fc.offset(sub);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [1, 2];
+    }
+    {
+      let off = fc.offset(&fc.partition_cdf[0]);
+      let cdf = log.push(&mut fc, off);
+      cdf[0] = 3;
+      cdf[1] = 4;
+      cdf[9] = 5;
+    }
+    {
+      let sub: *const [u16; 2] =
+        fc.partition_cdf[0].first_chunk::<2>().unwrap();
+      let off = fc.offset(sub);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [6, 7];
+    }
+    log.rollback(&mut fc, &cp3);
+    std::assert_eq!(fc.partition_cdf[0], orig_part);
+  }
+
+  #[test]
+  fn cdf_log_rollback_rewinds_seq_across_repeated_cycles() {
+    let mut fc = Box::new(CDFContext::new(50));
+    let mut log = CDFContextLog::default();
+    let orig_part = fc.partition_cdf[0];
+    let orig_skip = fc.skip_cdfs[0];
+
+    let outer_cp = log.checkpoint();
+    std::assert_eq!(outer_cp.seq, 0);
+    {
+      let off = fc.offset(&fc.skip_cdfs[0]);
+      let cdf = log.push(&mut fc, off);
+      *cdf = [10, 20];
+    }
+    let loop_cp = log.checkpoint();
+    std::assert_eq!(log.seq, 1);
+
+    for i in 0..5000u16 {
+      {
+        let off = fc.offset(&fc.partition_cdf[0]);
+        let cdf = log.push(&mut fc, off);
+        cdf[0] = i;
+      }
+      {
+        let off = fc.offset(&fc.skip_cdfs[0]);
+        let cdf = log.push(&mut fc, off);
+        cdf[0] = i;
+      }
+      log.rollback(&mut fc, &loop_cp);
+      std::assert_eq!(
+        log.seq,
+        loop_cp.seq,
+        "rollback must rewind seq to avoid u32 wrap across cycles"
+      );
+    }
+
+    log.rollback(&mut fc, &outer_cp);
+    std::assert_eq!(log.seq, 0);
+    std::assert_eq!(fc.partition_cdf[0], orig_part);
+    std::assert_eq!(fc.skip_cdfs[0], orig_skip);
   }
 }

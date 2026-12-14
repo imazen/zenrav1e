@@ -222,19 +222,16 @@ pub(crate) mod rust {
   use super::*;
   use num_traits::*;
 
-  unsafe fn run_filter<T: AsPrimitive<i32>>(
-    src: *const T, stride: usize, filter: [i32; 8],
+  #[inline(always)]
+  fn run_filter<T: AsPrimitive<i32>>(
+    src: &[T], stride: usize, filter: [i32; 8],
   ) -> i32 {
-    unsafe {
-      filter
-        .iter()
-        .enumerate()
-        .map(|(i, f)| {
-          let p = src.add(i * stride);
-          f * (*p).as_()
-        })
-        .sum::<i32>()
-    }
+    assert!(src.len() > 7 * stride);
+    filter
+      .iter()
+      .enumerate()
+      .map(|(i, f)| f * src[i * stride].as_())
+      .sum::<i32>()
   }
 
   fn get_filter(
@@ -273,17 +270,19 @@ pub(crate) mod rust {
       }
       (0, _) => {
         let offset_slice = src.go_up(3);
+        let base_y =
+          (offset_slice.plane.cfg.yorigin as isize + offset_slice.y) as usize;
+        let base_x =
+          (offset_slice.plane.cfg.xorigin as isize + offset_slice.x) as usize;
         for r in 0..height {
-          let src_slice = &offset_slice[r];
+          let row_start = (base_y + r) * ref_stride + base_x;
+          let src_window = &offset_slice.plane.data
+            [row_start..row_start + 7 * ref_stride + width];
           let dst_slice = &mut dst[r];
           for c in 0..width {
             dst_slice[c] = T::cast_from(
               round_shift(
-                // SAFETY: We pass this a raw pointer, but it's created from a
-                // checked slice, so we are safe.
-                unsafe {
-                  run_filter(src_slice[c..].as_ptr(), ref_stride, y_filter)
-                },
+                run_filter(&src_window[c..], ref_stride, y_filter),
                 7,
               )
               .clamp(0, max_sample_val),
@@ -294,15 +293,13 @@ pub(crate) mod rust {
       (_, 0) => {
         let offset_slice = src.go_left(3);
         for r in 0..height {
-          let src_slice = &offset_slice[r];
+          let src_slice = &offset_slice[r][..width + 7];
           let dst_slice = &mut dst[r];
           for c in 0..width {
             dst_slice[c] = T::cast_from(
               round_shift(
                 round_shift(
-                  // SAFETY: We pass this a raw pointer, but it's created from a
-                  // checked slice, so we are safe.
-                  unsafe { run_filter(src_slice[c..].as_ptr(), 1, x_filter) },
+                  run_filter(&src_slice[c..], 1, x_filter),
                   7 - intermediate_bits,
                 ),
                 intermediate_bits,
@@ -318,12 +315,10 @@ pub(crate) mod rust {
         let offset_slice = src.go_left(3).go_up(3);
         for cg in (0..width).step_by(8) {
           for r in 0..height + 7 {
-            let src_slice = &offset_slice[r];
+            let src_slice = &offset_slice[r][..width + 7];
             for c in cg..(cg + 8).min(width) {
               intermediate[8 * r + (c - cg)] = round_shift(
-                // SAFETY: We pass this a raw pointer, but it's created from a
-                // checked slice, so we are safe.
-                unsafe { run_filter(src_slice[c..].as_ptr(), 1, x_filter) },
+                run_filter(&src_slice[c..], 1, x_filter),
                 7 - intermediate_bits,
               ) as i16;
             }
@@ -334,15 +329,7 @@ pub(crate) mod rust {
             for c in cg..(cg + 8).min(width) {
               dst_slice[c] = T::cast_from(
                 round_shift(
-                  // SAFETY: We pass this a raw pointer, but it's created from a
-                  // checked slice, so we are safe.
-                  unsafe {
-                    run_filter(
-                      intermediate[8 * r + c - cg..].as_ptr(),
-                      8,
-                      y_filter,
-                    )
-                  },
+                  run_filter(&intermediate[8 * r + c - cg..], 8, y_filter),
                   7 + intermediate_bits,
                 )
                 .clamp(0, max_sample_val),
@@ -386,15 +373,17 @@ pub(crate) mod rust {
       }
       (0, _) => {
         let offset_slice = src.go_up(3);
+        let base_y =
+          (offset_slice.plane.cfg.yorigin as isize + offset_slice.y) as usize;
+        let base_x =
+          (offset_slice.plane.cfg.xorigin as isize + offset_slice.x) as usize;
         for r in 0..height {
-          let src_slice = &offset_slice[r];
+          let row_start = (base_y + r) * ref_stride + base_x;
+          let src_window = &offset_slice.plane.data
+            [row_start..row_start + 7 * ref_stride + width];
           for c in 0..width {
             tmp[r * width + c] = (round_shift(
-              // SAFETY: We pass this a raw pointer, but it's created from a
-              // checked slice, so we are safe.
-              unsafe {
-                run_filter(src_slice[c..].as_ptr(), ref_stride, y_filter)
-              },
+              run_filter(&src_window[c..], ref_stride, y_filter),
               7 - intermediate_bits,
             ) - prep_bias) as i16;
           }
@@ -403,12 +392,10 @@ pub(crate) mod rust {
       (_, 0) => {
         let offset_slice = src.go_left(3);
         for r in 0..height {
-          let src_slice = &offset_slice[r];
+          let src_slice = &offset_slice[r][..width + 7];
           for c in 0..width {
             tmp[r * width + c] = (round_shift(
-              // SAFETY: We pass this a raw pointer, but it's created from a
-              // checked slice, so we are safe.
-              unsafe { run_filter(src_slice[c..].as_ptr(), 1, x_filter) },
+              run_filter(&src_slice[c..], 1, x_filter),
               7 - intermediate_bits,
             ) - prep_bias) as i16;
           }
@@ -420,12 +407,10 @@ pub(crate) mod rust {
         let offset_slice = src.go_left(3).go_up(3);
         for cg in (0..width).step_by(8) {
           for r in 0..height + 7 {
-            let src_slice = &offset_slice[r];
+            let src_slice = &offset_slice[r][..width + 7];
             for c in cg..(cg + 8).min(width) {
               intermediate[8 * r + (c - cg)] = round_shift(
-                // SAFETY: We pass this a raw pointer, but it's created from a
-                // checked slice, so we are safe.
-                unsafe { run_filter(src_slice[c..].as_ptr(), 1, x_filter) },
+                run_filter(&src_slice[c..], 1, x_filter),
                 7 - intermediate_bits,
               ) as i16;
             }
@@ -434,15 +419,7 @@ pub(crate) mod rust {
           for r in 0..height {
             for c in cg..(cg + 8).min(width) {
               tmp[r * width + c] = (round_shift(
-                // SAFETY: We pass this a raw pointer, but it's created from a
-                // checked slice, so we are safe.
-                unsafe {
-                  run_filter(
-                    intermediate[8 * r + c - cg..].as_ptr(),
-                    8,
-                    y_filter,
-                  )
-                },
+                run_filter(&intermediate[8 * r + c - cg..], 8, y_filter),
                 7,
               ) - prep_bias) as i16;
             }

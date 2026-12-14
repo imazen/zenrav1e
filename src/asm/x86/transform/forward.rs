@@ -256,14 +256,14 @@ fn round_shift_array_avx2(arr: &mut [I32X8], bit: i8) {
   }
   if bit > 0 {
     let shift = bit as u8;
-    for s in arr.chunks_exact_mut(4) {
+    for s in arr.as_chunks_mut::<4>().0 {
       for chunk in s {
         *chunk = shift_right(*chunk, shift);
       }
     }
   } else {
     let shift = (-bit) as u8;
-    for s in arr.chunks_exact_mut(4) {
+    for s in arr.as_chunks_mut::<4>().0 {
       for chunk in s {
         *chunk = shift_left(*chunk, shift);
       }
@@ -434,15 +434,22 @@ unsafe fn forward_transform_avx2<T: Coefficient>(
 ///
 /// - If called with an invalid combination of `tx_size` and `tx_type`
 #[inline]
-pub fn forward_transform<T: Coefficient>(
-  input: &[i16], output: &mut [MaybeUninit<T>], stride: usize,
-  tx_size: TxSize, tx_type: TxType, bd: usize, cpu: CpuFeatureLevel,
+pub fn forward_transform<T: Coefficient, O: crate::util::OutputSlot<T>>(
+  input: &[i16], output: &mut [O], stride: usize, tx_size: TxSize,
+  tx_type: TxType, bd: usize, cpu: CpuFeatureLevel,
 ) {
   assert!(valid_av1_transform(tx_size, tx_type));
   if cpu >= CpuFeatureLevel::AVX2 {
     // SAFETY: Calls Assembly code.
     unsafe {
-      forward_transform_avx2(input, output, stride, tx_size, tx_type, bd);
+      forward_transform_avx2(
+        input,
+        O::as_uninit_slice_mut(output),
+        stride,
+        tx_size,
+        tx_type,
+        bd,
+      );
     }
   } else {
     rust::forward_transform(input, output, stride, tx_size, tx_type, bd, cpu);
