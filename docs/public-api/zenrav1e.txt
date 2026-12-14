@@ -6,31 +6,31 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenrav1e.txt 1089 lines (supported surface) | zenrav1e.features.txt 0 added (features: none) | zenrav1e.internal.txt 910 lines (1399 hidden + 0 excluded-feature)
+# files: zenrav1e.txt 1181 lines (supported surface) | zenrav1e.features.txt 0 added (features: none) | zenrav1e.internal.txt 935 lines (1421 hidden + 41 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 9
-#   pub types (struct/enum/trait/alias)       104
-#   pub consts/statics                         44
-#   free functions                             13
-#   inherent methods                          145
-#   struct fields                             371
-#   enum variants                             391
+#   pub types (struct/enum/trait/alias)       110
+#   pub consts/statics                         43
+#   free functions                             11
+#   inherent methods                          153
+#   struct fields                             433
+#   enum variants                             412
 #   re-exports                                 29
-#   trait roster entries (type × trait)       220
-#   auto-trait-complete types                  37
+#   trait roster entries (type × trait)       239
+#   auto-trait-complete types                  41
 #   auto-trait exceptions                       5
 #
 # per-module pub lines:
-#   (root)                          153
+#   (root)                          158
 #   color                            69
-#   config                          113
-#   data                             42
-#   prelude                         722
+#   config                          117
+#   data                             45
+#   prelude                         804
 #   version                           7
 
-## items (1033 lines)
+## items (1123 lines)
 
 pub mod zenrav1e
 pub use At
@@ -124,21 +124,14 @@ pub use config::NUM_Y_POINTS
 pub use config::NoiseGenArgs
 pub use config::TransferFunction
 pub enum config::CpuFeatureLevel
-pub config::CpuFeatureLevel::AVX2
-pub config::CpuFeatureLevel::AVX512
-pub config::CpuFeatureLevel::AVX512ICL
 pub config::CpuFeatureLevel::RUST
-pub config::CpuFeatureLevel::SSE2
-pub config::CpuFeatureLevel::SSE4_1
-pub config::CpuFeatureLevel::SSSE3
-pub const fn config::CpuFeatureLevel::as_index(self) -> usize
-pub const fn config::CpuFeatureLevel::len() -> usize
-pub fn config::CpuFeatureLevel::descriptions() -> [(&'static [&'static str], &'static [&'static str]); 7]
-pub fn config::CpuFeatureLevel::variants() -> [&'static str; 9]
+pub fn config::CpuFeatureLevel::descriptions() -> [(&'static [&'static str], &'static [&'static str]); 1]
+pub fn config::CpuFeatureLevel::variants() -> [&'static str; 1]
 pub config::InvalidConfig::ColorConfigurationMismatch
 pub config::InvalidConfig::InvalidAspectRatioDen(usize)
 pub config::InvalidConfig::InvalidAspectRatioNum(usize)
 pub config::InvalidConfig::InvalidBitDepth(usize)
+pub config::InvalidConfig::InvalidCoeffRdStack(u8, u64)
 pub config::InvalidConfig::InvalidFrameRateDen
 pub config::InvalidConfig::InvalidFrameRateDen::actual: u64
 pub config::InvalidConfig::InvalidFrameRateDen::max: u64
@@ -150,6 +143,7 @@ pub config::InvalidConfig::InvalidMaxKeyFrameInterval
 pub config::InvalidConfig::InvalidMaxKeyFrameInterval::actual: u64
 pub config::InvalidConfig::InvalidMaxKeyFrameInterval::max: u64
 pub config::InvalidConfig::InvalidOptionWithStillPicture(&'static str)
+pub config::InvalidConfig::InvalidQuantRoundingBias(u8)
 pub config::InvalidConfig::InvalidRdoLookaheadFrames
 pub config::InvalidConfig::InvalidRdoLookaheadFrames::actual: usize
 pub config::InvalidConfig::InvalidRdoLookaheadFrames::max: usize
@@ -158,10 +152,13 @@ pub config::InvalidConfig::InvalidRenderHeight(usize)
 pub config::InvalidConfig::InvalidRenderWidth(usize)
 pub config::InvalidConfig::InvalidReservoirFrameDelay(i32)
 pub config::InvalidConfig::InvalidSegBoost(u64)
+pub config::InvalidConfig::InvalidSsimRdmultStrength(u64)
 pub config::InvalidConfig::InvalidSwitchFrameInterval(u64)
 pub config::InvalidConfig::InvalidTileCols(usize)
 pub config::InvalidConfig::InvalidTileRows(usize)
 pub config::InvalidConfig::InvalidVaqStrength(u64)
+pub config::InvalidConfig::InvalidVarianceBoostDeep(u64, u8)
+pub config::InvalidConfig::InvalidVarianceBoostStrength(u64)
 pub config::InvalidConfig::InvalidWidth(usize)
 pub config::InvalidConfig::LevelConstraintsExceeded
 pub config::InvalidConfig::LevelUndefined
@@ -188,6 +185,7 @@ pub config::EncoderConfig::bit_depth: usize
 pub config::EncoderConfig::bitrate: i32
 pub config::EncoderConfig::chroma_sample_position: prelude::ChromaSamplePosition
 pub config::EncoderConfig::chroma_sampling: v_frame::pixel::ChromaSampling
+pub config::EncoderConfig::coeff_rd_stack: core::option::Option<prelude::CoeffRdStack>
 pub config::EncoderConfig::color_description: core::option::Option<prelude::ColorDescription>
 pub config::EncoderConfig::content_light: core::option::Option<prelude::ContentLight>
 pub config::EncoderConfig::enable_qm: bool
@@ -205,11 +203,13 @@ pub config::EncoderConfig::max_pixel_count: u64
 pub config::EncoderConfig::min_key_frame_interval: u64
 pub config::EncoderConfig::min_quantizer: u8
 pub config::EncoderConfig::pixel_range: prelude::PixelRange
+pub config::EncoderConfig::quant_rounding_bias: core::option::Option<u8>
 pub config::EncoderConfig::quantizer: usize
 pub config::EncoderConfig::reservoir_frame_delay: core::option::Option<i32>
 pub config::EncoderConfig::sample_aspect_ratio: prelude::Rational
 pub config::EncoderConfig::seg_boost: f64
 pub config::EncoderConfig::speed_settings: prelude::SpeedSettings
+pub config::EncoderConfig::ssim_rdmult_strength: core::option::Option<f64>
 pub config::EncoderConfig::still_picture: bool
 pub config::EncoderConfig::switch_frame_interval: u64
 pub config::EncoderConfig::tile_cols: usize
@@ -218,6 +218,8 @@ pub config::EncoderConfig::tiles: usize
 pub config::EncoderConfig::time_base: prelude::Rational
 pub config::EncoderConfig::tune: prelude::Tune
 pub config::EncoderConfig::vaq_strength: f64
+pub config::EncoderConfig::variance_boost_deep: core::option::Option<(f64, u8)>
+pub config::EncoderConfig::variance_boost_strength: core::option::Option<f64>
 pub config::EncoderConfig::width: usize
 pub fn prelude::EncoderConfig::frame_rate(&self) -> f64
 pub fn prelude::EncoderConfig::is_hdr(&self) -> bool
@@ -226,7 +228,7 @@ pub fn prelude::EncoderConfig::set_key_frame_interval(&mut self, u64, u64)
 pub const fn prelude::EncoderConfig::temporal_rdo(&self) -> bool [also: (root)]
 pub fn prelude::EncoderConfig::with_speed_preset(u8) -> Self
 pub struct config::RateControlConfig [also: prelude, prelude::config]
-pub fn prelude::RateControlConfig::from_summary_slice(&[u8]) -> core::result::Result<Self, prelude::RateControlError>
+pub fn prelude::RateControlConfig::from_summary_slice(&[u8]) -> core::result::Result<Self, whereat::at::At<prelude::RateControlError>>
 pub fn prelude::RateControlConfig::new() -> Self
 pub const fn prelude::RateControlConfig::with_emit_data(self, bool) -> Self [also: (root)]
 pub const fn prelude::RateControlConfig::with_summary(self, prelude::RateControlSummary) -> Self [also: (root)]
@@ -274,7 +276,12 @@ pub data::EncoderStats::chroma_pred_mode_counts: [usize; 34]
 pub data::EncoderStats::luma_pred_mode_counts: [usize; 34]
 pub data::EncoderStats::skip_block_count: usize
 pub data::EncoderStats::tx_type_counts: [usize; 17]
+#[non_exhaustive] pub struct data::FrameHints [also: prelude]
+pub data::FrameHints::sb_q_scale: core::option::Option<alloc::boxed::Box<[f32]>>
+pub fn prelude::FrameHints::new() -> Self
+pub fn prelude::FrameHints::with_sb_q_scale(self, alloc::boxed::Box<[f32]>) -> Self
 pub struct data::FrameParameters [also: prelude]
+pub data::FrameParameters::frame_hints: core::option::Option<alloc::rcs::arc::Arc<prelude::FrameHints>>
 pub data::FrameParameters::frame_type_override: prelude::FrameTypeOverride
 pub data::FrameParameters::opaque: core::option::Option<prelude::Opaque>
 pub data::FrameParameters::t35_metadata: alloc::boxed::Box<[prelude::T35]>
@@ -284,8 +291,8 @@ pub data::Packet::frame_type: prelude::FrameType
 pub data::Packet::input_frameno: u64
 pub data::Packet::opaque: core::option::Option<prelude::Opaque>
 pub data::Packet::qp: u8
-pub data::Packet::rec: core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>
-pub data::Packet::source: core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>
+pub data::Packet::rec: core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>
+pub data::Packet::source: core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>
 #[repr(C)] pub struct data::Rational [also: prelude]
 pub data::Rational::den: u64
 pub data::Rational::num: u64
@@ -378,6 +385,7 @@ pub prelude::config::InvalidConfig::ColorConfigurationMismatch
 pub prelude::config::InvalidConfig::InvalidAspectRatioDen(usize)
 pub prelude::config::InvalidConfig::InvalidAspectRatioNum(usize)
 pub prelude::config::InvalidConfig::InvalidBitDepth(usize)
+pub prelude::config::InvalidConfig::InvalidCoeffRdStack(u8, u64)
 pub prelude::config::InvalidConfig::InvalidFrameRateDen
 pub prelude::config::InvalidConfig::InvalidFrameRateDen::actual: u64
 pub prelude::config::InvalidConfig::InvalidFrameRateDen::max: u64
@@ -389,6 +397,7 @@ pub prelude::config::InvalidConfig::InvalidMaxKeyFrameInterval
 pub prelude::config::InvalidConfig::InvalidMaxKeyFrameInterval::actual: u64
 pub prelude::config::InvalidConfig::InvalidMaxKeyFrameInterval::max: u64
 pub prelude::config::InvalidConfig::InvalidOptionWithStillPicture(&'static str)
+pub prelude::config::InvalidConfig::InvalidQuantRoundingBias(u8)
 pub prelude::config::InvalidConfig::InvalidRdoLookaheadFrames
 pub prelude::config::InvalidConfig::InvalidRdoLookaheadFrames::actual: usize
 pub prelude::config::InvalidConfig::InvalidRdoLookaheadFrames::max: usize
@@ -397,10 +406,13 @@ pub prelude::config::InvalidConfig::InvalidRenderHeight(usize)
 pub prelude::config::InvalidConfig::InvalidRenderWidth(usize)
 pub prelude::config::InvalidConfig::InvalidReservoirFrameDelay(i32)
 pub prelude::config::InvalidConfig::InvalidSegBoost(u64)
+pub prelude::config::InvalidConfig::InvalidSsimRdmultStrength(u64)
 pub prelude::config::InvalidConfig::InvalidSwitchFrameInterval(u64)
 pub prelude::config::InvalidConfig::InvalidTileCols(usize)
 pub prelude::config::InvalidConfig::InvalidTileRows(usize)
 pub prelude::config::InvalidConfig::InvalidVaqStrength(u64)
+pub prelude::config::InvalidConfig::InvalidVarianceBoostDeep(u64, u8)
+pub prelude::config::InvalidConfig::InvalidVarianceBoostStrength(u64)
 pub prelude::config::InvalidConfig::InvalidWidth(usize)
 pub prelude::config::InvalidConfig::LevelConstraintsExceeded
 pub prelude::config::InvalidConfig::LevelUndefined
@@ -409,6 +421,11 @@ pub prelude::config::InvalidConfig::PixelCountExceeded::actual: u64
 pub prelude::config::InvalidConfig::PixelCountExceeded::max: u64
 pub prelude::config::InvalidConfig::RateControlConfigurationMismatch
 pub prelude::config::InvalidConfig::TargetBitrateNeeded
+pub prelude::config::PaletteMode::Always
+pub prelude::config::PaletteMode::Auto
+pub prelude::config::PaletteMode::Off
+pub fn prelude::PaletteMode::descriptions() -> [(&'static [&'static str], &'static [&'static str]); 3]
+pub fn prelude::PaletteMode::variants() -> [&'static str; 3]
 pub prelude::config::PredictionModesSetting::ComplexAll
 pub prelude::config::PredictionModesSetting::ComplexKeyframes
 pub prelude::config::PredictionModesSetting::Simple
@@ -423,6 +440,10 @@ pub prelude::config::SegmentationLevel::Complex
 pub prelude::config::SegmentationLevel::Disabled
 pub prelude::config::SegmentationLevel::Full
 pub prelude::config::SegmentationLevel::Simple
+pub prelude::config::CoeffRdStack::preserve_guards: bool
+pub prelude::config::CoeffRdStack::rounding_bias: u8
+pub prelude::config::CoeffRdStack::trellis_lambda_scale: f64
+pub prelude::config::CoeffRdStack::tu_zero_out: bool
 pub fn prelude::Config::new() -> Self
 pub fn prelude::Config::with_encoder_config(self, prelude::EncoderConfig) -> Self
 pub fn prelude::Config::new_context<T: v_frame::pixel::Pixel>(&self) -> prelude::ConfigResult<prelude::Context<T>>
@@ -432,6 +453,7 @@ pub prelude::config::EncoderConfig::bit_depth: usize
 pub prelude::config::EncoderConfig::bitrate: i32
 pub prelude::config::EncoderConfig::chroma_sample_position: prelude::ChromaSamplePosition
 pub prelude::config::EncoderConfig::chroma_sampling: v_frame::pixel::ChromaSampling
+pub prelude::config::EncoderConfig::coeff_rd_stack: core::option::Option<prelude::CoeffRdStack>
 pub prelude::config::EncoderConfig::color_description: core::option::Option<prelude::ColorDescription>
 pub prelude::config::EncoderConfig::content_light: core::option::Option<prelude::ContentLight>
 pub prelude::config::EncoderConfig::enable_qm: bool
@@ -449,11 +471,13 @@ pub prelude::config::EncoderConfig::max_pixel_count: u64
 pub prelude::config::EncoderConfig::min_key_frame_interval: u64
 pub prelude::config::EncoderConfig::min_quantizer: u8
 pub prelude::config::EncoderConfig::pixel_range: prelude::PixelRange
+pub prelude::config::EncoderConfig::quant_rounding_bias: core::option::Option<u8>
 pub prelude::config::EncoderConfig::quantizer: usize
 pub prelude::config::EncoderConfig::reservoir_frame_delay: core::option::Option<i32>
 pub prelude::config::EncoderConfig::sample_aspect_ratio: prelude::Rational
 pub prelude::config::EncoderConfig::seg_boost: f64
 pub prelude::config::EncoderConfig::speed_settings: prelude::SpeedSettings
+pub prelude::config::EncoderConfig::ssim_rdmult_strength: core::option::Option<f64>
 pub prelude::config::EncoderConfig::still_picture: bool
 pub prelude::config::EncoderConfig::switch_frame_interval: u64
 pub prelude::config::EncoderConfig::tile_cols: usize
@@ -462,6 +486,8 @@ pub prelude::config::EncoderConfig::tiles: usize
 pub prelude::config::EncoderConfig::time_base: prelude::Rational
 pub prelude::config::EncoderConfig::tune: prelude::Tune
 pub prelude::config::EncoderConfig::vaq_strength: f64
+pub prelude::config::EncoderConfig::variance_boost_deep: core::option::Option<(f64, u8)>
+pub prelude::config::EncoderConfig::variance_boost_strength: core::option::Option<f64>
 pub prelude::config::EncoderConfig::width: usize
 pub fn prelude::EncoderConfig::frame_rate(&self) -> f64
 pub fn prelude::EncoderConfig::is_hdr(&self) -> bool
@@ -473,11 +499,19 @@ pub prelude::config::MotionSpeedSettings::me_allow_full_search: bool
 pub prelude::config::MotionSpeedSettings::use_satd_subpel: bool
 pub fn prelude::PartitionRange::new(prelude::BlockSize, prelude::BlockSize) -> Self
 pub prelude::config::PartitionSpeedSettings::encode_bottomup: bool
+pub prelude::config::PartitionSpeedSettings::mixed_3way_partitions: bool
 pub prelude::config::PartitionSpeedSettings::non_square_partition_max_threshold: prelude::BlockSize
 pub prelude::config::PartitionSpeedSettings::partition_range: prelude::PartitionRange
+pub prelude::config::PartitionSpeedSettings::split_trial_depth: u8
+pub prelude::config::PartitionSpeedSettings::topdown_prune: core::option::Option<prelude::TopdownPartitionPrune>
+pub prelude::config::PredictionSpeedSettings::filter_intra: core::option::Option<bool>
 pub prelude::config::PredictionSpeedSettings::fine_directional_intra: bool
+pub prelude::config::PredictionSpeedSettings::intrabc: bool
+pub prelude::config::PredictionSpeedSettings::intrabc_hash: bool
+pub prelude::config::PredictionSpeedSettings::num_modes_rdo_override: core::option::Option<u8>
+pub prelude::config::PredictionSpeedSettings::palette: prelude::PaletteMode
 pub prelude::config::PredictionSpeedSettings::prediction_modes: prelude::PredictionModesSetting
-pub fn prelude::RateControlConfig::from_summary_slice(&[u8]) -> core::result::Result<Self, prelude::RateControlError>
+pub fn prelude::RateControlConfig::from_summary_slice(&[u8]) -> core::result::Result<Self, whereat::at::At<prelude::RateControlError>>
 pub fn prelude::RateControlConfig::new() -> Self
 pub prelude::config::SpeedSettings::cdef: bool
 pub prelude::config::SpeedSettings::fast_deblock: bool
@@ -493,8 +527,15 @@ pub prelude::config::SpeedSettings::segmentation: prelude::SegmentationLevel
 pub prelude::config::SpeedSettings::sgr_complexity: prelude::SGRComplexityLevel
 pub prelude::config::SpeedSettings::transform: prelude::TransformSpeedSettings
 pub fn prelude::SpeedSettings::from_preset(u8) -> Self
+pub prelude::config::TopdownPartitionPrune::four_way_margin: core::option::Option<f32>
+pub prelude::config::TopdownPartitionPrune::homogeneity_gate: core::option::Option<f32>
+pub prelude::config::TopdownPartitionPrune::none_breakout: core::option::Option<f32>
+pub prelude::config::TopdownPartitionPrune::rect_margin: core::option::Option<f32>
 pub prelude::config::TransformSpeedSettings::enable_inter_tx_split: bool
 pub prelude::config::TransformSpeedSettings::rdo_tx_decision: bool
+pub prelude::config::TransformSpeedSettings::rdo_tx_size_depth: core::option::Option<u8>
+pub prelude::config::TransformSpeedSettings::rdo_tx_size_override: core::option::Option<bool>
+pub prelude::config::TransformSpeedSettings::rdo_tx_type_override: core::option::Option<bool>
 pub prelude::config::TransformSpeedSettings::reduced_tx_set: bool
 pub prelude::config::TransformSpeedSettings::tx_domain_distortion: bool
 pub prelude::config::TransformSpeedSettings::tx_domain_rate: bool
@@ -543,6 +584,7 @@ pub fn prelude::BlockSize::cfl_allowed(self) -> bool
 pub fn prelude::BlockSize::cfl_allowed_lossless_aware(self, bool, usize, usize) -> bool
 pub fn prelude::BlockSize::from_width_and_height(usize, usize) -> prelude::BlockSize
 pub fn prelude::BlockSize::from_width_and_height_opt(usize, usize) -> core::result::Result<prelude::BlockSize, partition::InvalidBlockSize>
+pub const fn prelude::BlockSize::ge_8x8_ordinal(self) -> bool
 pub const fn prelude::BlockSize::height(self) -> usize
 pub fn prelude::BlockSize::height_imp_b(self) -> usize
 pub const fn prelude::BlockSize::height_log2(self) -> usize
@@ -598,6 +640,7 @@ pub prelude::InvalidConfig::ColorConfigurationMismatch
 pub prelude::InvalidConfig::InvalidAspectRatioDen(usize)
 pub prelude::InvalidConfig::InvalidAspectRatioNum(usize)
 pub prelude::InvalidConfig::InvalidBitDepth(usize)
+pub prelude::InvalidConfig::InvalidCoeffRdStack(u8, u64)
 pub prelude::InvalidConfig::InvalidFrameRateDen
 pub prelude::InvalidConfig::InvalidFrameRateDen::actual: u64
 pub prelude::InvalidConfig::InvalidFrameRateDen::max: u64
@@ -609,6 +652,7 @@ pub prelude::InvalidConfig::InvalidMaxKeyFrameInterval
 pub prelude::InvalidConfig::InvalidMaxKeyFrameInterval::actual: u64
 pub prelude::InvalidConfig::InvalidMaxKeyFrameInterval::max: u64
 pub prelude::InvalidConfig::InvalidOptionWithStillPicture(&'static str)
+pub prelude::InvalidConfig::InvalidQuantRoundingBias(u8)
 pub prelude::InvalidConfig::InvalidRdoLookaheadFrames
 pub prelude::InvalidConfig::InvalidRdoLookaheadFrames::actual: usize
 pub prelude::InvalidConfig::InvalidRdoLookaheadFrames::max: usize
@@ -617,10 +661,13 @@ pub prelude::InvalidConfig::InvalidRenderHeight(usize)
 pub prelude::InvalidConfig::InvalidRenderWidth(usize)
 pub prelude::InvalidConfig::InvalidReservoirFrameDelay(i32)
 pub prelude::InvalidConfig::InvalidSegBoost(u64)
+pub prelude::InvalidConfig::InvalidSsimRdmultStrength(u64)
 pub prelude::InvalidConfig::InvalidSwitchFrameInterval(u64)
 pub prelude::InvalidConfig::InvalidTileCols(usize)
 pub prelude::InvalidConfig::InvalidTileRows(usize)
 pub prelude::InvalidConfig::InvalidVaqStrength(u64)
+pub prelude::InvalidConfig::InvalidVarianceBoostDeep(u64, u8)
+pub prelude::InvalidConfig::InvalidVarianceBoostStrength(u64)
 pub prelude::InvalidConfig::InvalidWidth(usize)
 pub prelude::InvalidConfig::LevelConstraintsExceeded
 pub prelude::InvalidConfig::LevelUndefined
@@ -645,6 +692,12 @@ pub prelude::MatrixCoefficients::Unspecified
 pub prelude::MatrixCoefficients::YCgCo
 pub fn prelude::MatrixCoefficients::descriptions() -> [(&'static [&'static str], &'static [&'static str]); 14]
 pub fn prelude::MatrixCoefficients::variants() -> [&'static str; 14]
+pub enum prelude::PaletteMode [also: prelude::config]
+pub prelude::PaletteMode::Always
+pub prelude::PaletteMode::Auto
+pub prelude::PaletteMode::Off
+pub fn prelude::PaletteMode::descriptions() -> [(&'static [&'static str], &'static [&'static str]); 3]
+pub fn prelude::PaletteMode::variants() -> [&'static str; 3]
 pub prelude::PixelRange::Full
 pub prelude::PixelRange::Limited
 pub fn prelude::PixelRange::descriptions() -> [(&'static [&'static str], &'static [&'static str]); 2]
@@ -738,9 +791,10 @@ pub fn prelude::TransferCharacteristics::variants() -> [&'static str; 17]
 #[repr(C)] pub enum prelude::Tune
 pub prelude::Tune::Psnr
 pub prelude::Tune::Psychovisual
+pub prelude::Tune::Ssimulacra2
 pub prelude::Tune::StillImage
-pub fn prelude::Tune::descriptions() -> [(&'static [&'static str], &'static [&'static str]); 3]
-pub fn prelude::Tune::variants() -> [&'static str; 3]
+pub fn prelude::Tune::descriptions() -> [(&'static [&'static str], &'static [&'static str]); 4]
+pub fn prelude::Tune::variants() -> [&'static str; 4]
 pub enum prelude::TxType
 pub prelude::TxType::ADST_ADST = 3
 pub prelude::TxType::ADST_DCT = 1
@@ -760,12 +814,13 @@ pub prelude::TxType::V_DCT = 10
 pub prelude::TxType::V_FLIPADST = 14
 pub prelude::TxType::WHT_WHT = 16
 pub fn prelude::TxType::uv_inter(self, transform::TxSize) -> Self
-pub type [T; 16]::Output = T
-pub fn [T; 16]::index(&self, prelude::TxType) -> &Self::Output
-pub type [T; 17]::Output = T
-pub fn [T; 17]::index(&self, prelude::TxType) -> &Self::Output
 pub prelude::ChromaticityPoint::x: u16
 pub prelude::ChromaticityPoint::y: u16
+pub struct prelude::CoeffRdStack [also: prelude::config]
+pub prelude::CoeffRdStack::preserve_guards: bool
+pub prelude::CoeffRdStack::rounding_bias: u8
+pub prelude::CoeffRdStack::trellis_lambda_scale: f64
+pub prelude::CoeffRdStack::tu_zero_out: bool
 pub prelude::ColorDescription::color_primaries: prelude::ColorPrimaries
 pub prelude::ColorDescription::matrix_coefficients: prelude::MatrixCoefficients
 pub prelude::ColorDescription::transfer_characteristics: prelude::TransferCharacteristics
@@ -792,6 +847,7 @@ pub prelude::EncoderConfig::bit_depth: usize
 pub prelude::EncoderConfig::bitrate: i32
 pub prelude::EncoderConfig::chroma_sample_position: prelude::ChromaSamplePosition
 pub prelude::EncoderConfig::chroma_sampling: v_frame::pixel::ChromaSampling
+pub prelude::EncoderConfig::coeff_rd_stack: core::option::Option<prelude::CoeffRdStack>
 pub prelude::EncoderConfig::color_description: core::option::Option<prelude::ColorDescription>
 pub prelude::EncoderConfig::content_light: core::option::Option<prelude::ContentLight>
 pub prelude::EncoderConfig::enable_qm: bool
@@ -809,11 +865,13 @@ pub prelude::EncoderConfig::max_pixel_count: u64
 pub prelude::EncoderConfig::min_key_frame_interval: u64
 pub prelude::EncoderConfig::min_quantizer: u8
 pub prelude::EncoderConfig::pixel_range: prelude::PixelRange
+pub prelude::EncoderConfig::quant_rounding_bias: core::option::Option<u8>
 pub prelude::EncoderConfig::quantizer: usize
 pub prelude::EncoderConfig::reservoir_frame_delay: core::option::Option<i32>
 pub prelude::EncoderConfig::sample_aspect_ratio: prelude::Rational
 pub prelude::EncoderConfig::seg_boost: f64
 pub prelude::EncoderConfig::speed_settings: prelude::SpeedSettings
+pub prelude::EncoderConfig::ssim_rdmult_strength: core::option::Option<f64>
 pub prelude::EncoderConfig::still_picture: bool
 pub prelude::EncoderConfig::switch_frame_interval: u64
 pub prelude::EncoderConfig::tile_cols: usize
@@ -822,12 +880,18 @@ pub prelude::EncoderConfig::tiles: usize
 pub prelude::EncoderConfig::time_base: prelude::Rational
 pub prelude::EncoderConfig::tune: prelude::Tune
 pub prelude::EncoderConfig::vaq_strength: f64
+pub prelude::EncoderConfig::variance_boost_deep: core::option::Option<(f64, u8)>
+pub prelude::EncoderConfig::variance_boost_strength: core::option::Option<f64>
 pub prelude::EncoderConfig::width: usize
 pub fn prelude::EncoderConfig::frame_rate(&self) -> f64
 pub fn prelude::EncoderConfig::is_hdr(&self) -> bool
 pub fn prelude::EncoderConfig::render_size(&self) -> (usize, usize)
 pub fn prelude::EncoderConfig::set_key_frame_interval(&mut self, u64, u64)
 pub fn prelude::EncoderConfig::with_speed_preset(u8) -> Self
+pub prelude::FrameHints::sb_q_scale: core::option::Option<alloc::boxed::Box<[f32]>>
+pub fn prelude::FrameHints::new() -> Self
+pub fn prelude::FrameHints::with_sb_q_scale(self, alloc::boxed::Box<[f32]>) -> Self
+pub prelude::FrameParameters::frame_hints: core::option::Option<alloc::rcs::arc::Arc<prelude::FrameHints>>
 pub prelude::FrameParameters::frame_type_override: prelude::FrameTypeOverride
 pub prelude::FrameParameters::opaque: core::option::Option<prelude::Opaque>
 pub prelude::FrameParameters::t35_metadata: alloc::boxed::Box<[prelude::T35]>
@@ -848,18 +912,26 @@ pub prelude::Packet::frame_type: prelude::FrameType
 pub prelude::Packet::input_frameno: u64
 pub prelude::Packet::opaque: core::option::Option<prelude::Opaque>
 pub prelude::Packet::qp: u8
-pub prelude::Packet::rec: core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>
-pub prelude::Packet::source: core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>
+pub prelude::Packet::rec: core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>
+pub prelude::Packet::source: core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>
 pub struct prelude::PartitionRange [also: prelude::config]
 pub fn prelude::PartitionRange::new(prelude::BlockSize, prelude::BlockSize) -> Self
 pub struct prelude::PartitionSpeedSettings [also: prelude::config]
 pub prelude::PartitionSpeedSettings::encode_bottomup: bool
+pub prelude::PartitionSpeedSettings::mixed_3way_partitions: bool
 pub prelude::PartitionSpeedSettings::non_square_partition_max_threshold: prelude::BlockSize
 pub prelude::PartitionSpeedSettings::partition_range: prelude::PartitionRange
+pub prelude::PartitionSpeedSettings::split_trial_depth: u8
+pub prelude::PartitionSpeedSettings::topdown_prune: core::option::Option<prelude::TopdownPartitionPrune>
 pub struct prelude::PredictionSpeedSettings [also: prelude::config]
+pub prelude::PredictionSpeedSettings::filter_intra: core::option::Option<bool>
 pub prelude::PredictionSpeedSettings::fine_directional_intra: bool
+pub prelude::PredictionSpeedSettings::intrabc: bool
+pub prelude::PredictionSpeedSettings::intrabc_hash: bool
+pub prelude::PredictionSpeedSettings::num_modes_rdo_override: core::option::Option<u8>
+pub prelude::PredictionSpeedSettings::palette: prelude::PaletteMode
 pub prelude::PredictionSpeedSettings::prediction_modes: prelude::PredictionModesSetting
-pub fn prelude::RateControlConfig::from_summary_slice(&[u8]) -> core::result::Result<Self, prelude::RateControlError>
+pub fn prelude::RateControlConfig::from_summary_slice(&[u8]) -> core::result::Result<Self, whereat::at::At<prelude::RateControlError>>
 pub fn prelude::RateControlConfig::new() -> Self
 pub prelude::Rational::den: u64
 pub prelude::Rational::num: u64
@@ -931,18 +1003,26 @@ pub struct prelude::T35
 pub prelude::T35::country_code: u8
 pub prelude::T35::country_code_extension_byte: u8
 pub prelude::T35::data: alloc::boxed::Box<[u8]>
+pub struct prelude::TopdownPartitionPrune [also: prelude::config]
+pub prelude::TopdownPartitionPrune::four_way_margin: core::option::Option<f32>
+pub prelude::TopdownPartitionPrune::homogeneity_gate: core::option::Option<f32>
+pub prelude::TopdownPartitionPrune::none_breakout: core::option::Option<f32>
+pub prelude::TopdownPartitionPrune::rect_margin: core::option::Option<f32>
 pub struct prelude::TransformSpeedSettings [also: prelude::config]
 pub prelude::TransformSpeedSettings::enable_inter_tx_split: bool
 pub prelude::TransformSpeedSettings::rdo_tx_decision: bool
+pub prelude::TransformSpeedSettings::rdo_tx_size_depth: core::option::Option<u8>
+pub prelude::TransformSpeedSettings::rdo_tx_size_override: core::option::Option<bool>
+pub prelude::TransformSpeedSettings::rdo_tx_type_override: core::option::Option<bool>
 pub prelude::TransformSpeedSettings::reduced_tx_set: bool
 pub prelude::TransformSpeedSettings::tx_domain_distortion: bool
 pub prelude::TransformSpeedSettings::tx_domain_rate: bool
 pub trait prelude::IntoFrame<T: v_frame::pixel::Pixel>
-pub fn prelude::IntoFrame::into(self) -> (core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
-pub fn (alloc::sync::Arc<v_frame::frame::Frame<T>>, core::option::Option<prelude::FrameParameters>)::into(self) -> (core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
-pub fn (alloc::sync::Arc<v_frame::frame::Frame<T>>, prelude::FrameParameters)::into(self) -> (core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
-pub fn (v_frame::frame::Frame<T>, core::option::Option<prelude::FrameParameters>)::into(self) -> (core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
-pub fn (v_frame::frame::Frame<T>, prelude::FrameParameters)::into(self) -> (core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
+pub fn prelude::IntoFrame::into(self) -> (core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
+pub fn (alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>, core::option::Option<prelude::FrameParameters>)::into(self) -> (core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
+pub fn (alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>, prelude::FrameParameters)::into(self) -> (core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
+pub fn (v_frame::frame::Frame<T>, core::option::Option<prelude::FrameParameters>)::into(self) -> (core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
+pub fn (v_frame::frame::Frame<T>, prelude::FrameParameters)::into(self) -> (core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
 pub mod version
 pub fn version::full() -> alloc::string::String
 pub fn version::hash() -> alloc::string::String
@@ -964,6 +1044,7 @@ pub InvalidConfig::ColorConfigurationMismatch
 pub InvalidConfig::InvalidAspectRatioDen(usize)
 pub InvalidConfig::InvalidAspectRatioNum(usize)
 pub InvalidConfig::InvalidBitDepth(usize)
+pub InvalidConfig::InvalidCoeffRdStack(u8, u64)
 pub InvalidConfig::InvalidFrameRateDen
 pub InvalidConfig::InvalidFrameRateDen::actual: u64
 pub InvalidConfig::InvalidFrameRateDen::max: u64
@@ -975,6 +1056,7 @@ pub InvalidConfig::InvalidMaxKeyFrameInterval
 pub InvalidConfig::InvalidMaxKeyFrameInterval::actual: u64
 pub InvalidConfig::InvalidMaxKeyFrameInterval::max: u64
 pub InvalidConfig::InvalidOptionWithStillPicture(&'static str)
+pub InvalidConfig::InvalidQuantRoundingBias(u8)
 pub InvalidConfig::InvalidRdoLookaheadFrames
 pub InvalidConfig::InvalidRdoLookaheadFrames::actual: usize
 pub InvalidConfig::InvalidRdoLookaheadFrames::max: usize
@@ -983,10 +1065,13 @@ pub InvalidConfig::InvalidRenderHeight(usize)
 pub InvalidConfig::InvalidRenderWidth(usize)
 pub InvalidConfig::InvalidReservoirFrameDelay(i32)
 pub InvalidConfig::InvalidSegBoost(u64)
+pub InvalidConfig::InvalidSsimRdmultStrength(u64)
 pub InvalidConfig::InvalidSwitchFrameInterval(u64)
 pub InvalidConfig::InvalidTileCols(usize)
 pub InvalidConfig::InvalidTileRows(usize)
 pub InvalidConfig::InvalidVaqStrength(u64)
+pub InvalidConfig::InvalidVarianceBoostDeep(u64, u8)
+pub InvalidConfig::InvalidVarianceBoostStrength(u64)
 pub InvalidConfig::InvalidWidth(usize)
 pub InvalidConfig::LevelConstraintsExceeded
 pub InvalidConfig::LevelUndefined
@@ -1019,6 +1104,7 @@ pub EncoderConfig::bit_depth: usize
 pub EncoderConfig::bitrate: i32
 pub EncoderConfig::chroma_sample_position: prelude::ChromaSamplePosition
 pub EncoderConfig::chroma_sampling: v_frame::pixel::ChromaSampling
+pub EncoderConfig::coeff_rd_stack: core::option::Option<prelude::CoeffRdStack>
 pub EncoderConfig::color_description: core::option::Option<prelude::ColorDescription>
 pub EncoderConfig::content_light: core::option::Option<prelude::ContentLight>
 pub EncoderConfig::enable_qm: bool
@@ -1036,11 +1122,13 @@ pub EncoderConfig::max_pixel_count: u64
 pub EncoderConfig::min_key_frame_interval: u64
 pub EncoderConfig::min_quantizer: u8
 pub EncoderConfig::pixel_range: prelude::PixelRange
+pub EncoderConfig::quant_rounding_bias: core::option::Option<u8>
 pub EncoderConfig::quantizer: usize
 pub EncoderConfig::reservoir_frame_delay: core::option::Option<i32>
 pub EncoderConfig::sample_aspect_ratio: prelude::Rational
 pub EncoderConfig::seg_boost: f64
 pub EncoderConfig::speed_settings: prelude::SpeedSettings
+pub EncoderConfig::ssim_rdmult_strength: core::option::Option<f64>
 pub EncoderConfig::still_picture: bool
 pub EncoderConfig::switch_frame_interval: u64
 pub EncoderConfig::tile_cols: usize
@@ -1049,6 +1137,8 @@ pub EncoderConfig::tiles: usize
 pub EncoderConfig::time_base: prelude::Rational
 pub EncoderConfig::tune: prelude::Tune
 pub EncoderConfig::vaq_strength: f64
+pub EncoderConfig::variance_boost_deep: core::option::Option<(f64, u8)>
+pub EncoderConfig::variance_boost_strength: core::option::Option<f64>
 pub EncoderConfig::width: usize
 pub fn prelude::EncoderConfig::frame_rate(&self) -> f64
 pub fn prelude::EncoderConfig::is_hdr(&self) -> bool
@@ -1062,25 +1152,24 @@ pub Packet::frame_type: prelude::FrameType
 pub Packet::input_frameno: u64
 pub Packet::opaque: core::option::Option<prelude::Opaque>
 pub Packet::qp: u8
-pub Packet::rec: core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>
-pub Packet::source: core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>
-pub type ConfigResult<T> = core::result::Result<T, whereat::at::At<prelude::InvalidConfig>> [also: prelude, prelude::config]
+pub Packet::rec: core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>
+pub Packet::source: core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>
+pub type ConfigResult<T> = core::result::Result<T, prelude::InvalidConfig> [also: prelude, prelude::config]
 
-## trait impls (50 types)
+## trait impls (52 types)
 
-(alloc::sync::Arc<v_frame::frame::Frame<T>>, core::option::Option<prelude::FrameParameters>): prelude::IntoFrame<T>
-(alloc::sync::Arc<v_frame::frame::Frame<T>>, prelude::FrameParameters): prelude::IntoFrame<T>
+(alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>, core::option::Option<prelude::FrameParameters>): prelude::IntoFrame<T>
+(alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>, prelude::FrameParameters): prelude::IntoFrame<T>
 (v_frame::frame::Frame<T>, core::option::Option<prelude::FrameParameters>): prelude::IntoFrame<T>
 (v_frame::frame::Frame<T>, prelude::FrameParameters): prelude::IntoFrame<T>
-[T; 16]: Index<prelude::TxType>
-[T; 17]: Index<prelude::TxType>
-alloc::sync::Arc<v_frame::frame::Frame<T>>: prelude::IntoFrame<T>
+alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>: prelude::IntoFrame<T>
 config::CpuFeatureLevel: Clone, Copy, Debug, Default, Display, Eq, FromStr, PartialEq, PartialOrd
-core::option::Option<alloc::sync::Arc<v_frame::frame::Frame<T>>>: prelude::IntoFrame<T>
+core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>: prelude::IntoFrame<T>
 data::EncoderStats: Add<&data::EncoderStats>, AddAssign<&data::EncoderStats>, Clone, Debug, Default, Eq, PartialEq
 prelude::BlockSize: Clone, Copy, Debug, Display, Eq, PartialEq, PartialOrd
 prelude::ChromaSamplePosition: Clone, Copy, Debug, Default, Eq, PartialEq, num_traits::cast::FromPrimitive
 prelude::ChromaticityPoint: Clone, Copy, Debug
+prelude::CoeffRdStack: Clone, Copy, Debug, Default, PartialEq
 prelude::ColorDescription: Clone, Copy, Debug
 prelude::ColorPrimaries: Clone, Copy, Debug, Default, Display, Eq, FromStr, PartialEq, num_traits::cast::FromPrimitive
 prelude::Config: Clone, Debug, Default
@@ -1088,6 +1177,7 @@ prelude::ContentLight: Clone, Copy, Debug
 prelude::Context<T>: Debug
 prelude::EncoderConfig: Clone, Debug, Default, Display
 prelude::EncoderStatus: Clone, Copy, Debug, Display, Eq, Error, PartialEq
+prelude::FrameHints: Clone, Debug, Default
 prelude::FrameParameters: Debug, Default
 prelude::FrameType: Clone, Copy, Debug, Display, Eq, PartialEq
 prelude::FrameTypeOverride: Clone, Copy, Debug, Default, Eq, PartialEq, num_traits::cast::FromPrimitive
@@ -1097,6 +1187,7 @@ prelude::MatrixCoefficients: Clone, Copy, Debug, Default, Display, Eq, FromStr, 
 prelude::MotionSpeedSettings: Clone, Copy, Debug
 prelude::Opaque: Debug
 prelude::Packet<T>: Debug, Display, PartialEq
+prelude::PaletteMode: Clone, Copy, Debug, Default, Display, Eq, FromStr, PartialEq
 prelude::PartitionRange: Clone, Copy, Debug
 prelude::PartitionSpeedSettings: Clone, Copy, Debug
 prelude::PixelRange: Clone, Copy, Debug, Default, Display, Eq, FromStr, PartialEq, num_traits::cast::FromPrimitive
@@ -1113,6 +1204,7 @@ prelude::SegmentationLevel: Clone, Copy, Debug, Display, Eq, PartialEq, PartialO
 prelude::Sequence: Clone, Copy, Debug
 prelude::SpeedSettings: Clone, Copy, Debug, Default
 prelude::T35: Clone, Debug, Default
+prelude::TopdownPartitionPrune: Clone, Copy, Debug, Default, PartialEq
 prelude::TransferCharacteristics: Clone, Copy, Debug, Default, Display, Eq, FromStr, PartialEq, num_traits::cast::FromPrimitive
 prelude::TransformSpeedSettings: Clone, Copy, Debug
 prelude::Tune: Clone, Copy, Debug, Default, Display, Eq, FromStr, PartialEq
@@ -1121,9 +1213,9 @@ v_frame::frame::Frame<T>: prelude::IntoFrame<T>
 
 ## auto traits
 
-37 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+41 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 prelude::Config: !RefUnwindSafe !UnwindSafe
-prelude::Context<T>: !RefUnwindSafe !Unpin !UnwindSafe
+prelude::Context<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 prelude::FrameParameters: !RefUnwindSafe !UnwindSafe
 prelude::Opaque: !RefUnwindSafe !UnwindSafe
-prelude::Packet<T>: !RefUnwindSafe !UnwindSafe
+prelude::Packet<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe

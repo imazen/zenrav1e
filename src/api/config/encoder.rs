@@ -223,7 +223,7 @@ pub struct EncoderConfig {
   /// 4.5. This knob exists for per-image heads and A/B arms, not as a
   /// global default.
   ///
-  /// [`Tune::Ssimulacra2`]: crate::api::Tune::Ssimulacra2
+  /// [`Tune::Ssimulacra2`]: crate::prelude::Tune::Ssimulacra2
   pub variance_boost_strength: Option<f64>,
 
   /// Deep-flat Variance Boost ramp: `(deep_strength, ceil_log2)`. When set,
@@ -284,7 +284,7 @@ pub struct EncoderConfig {
   /// mode). `None` = off (byte-identical to builds without this knob).
   /// Only effective under [`Tune::Ssimulacra2`]. Valid range 0.0..=4.0.
   ///
-  /// [`Tune::Ssimulacra2`]: crate::api::Tune::Ssimulacra2
+  /// [`Tune::Ssimulacra2`]: crate::prelude::Tune::Ssimulacra2
   pub ssim_rdmult_strength: Option<f64>,
 
   /// The composed coefficient-level RD valuation stack — libaom's coupled
