@@ -18,6 +18,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
   CI: true
 
 jobs:
@@ -46,18 +47,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install nasm (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y nasm
-      - name: Install nasm (macOS)
-        if: runner.os == 'macOS'
-        run: brew install nasm
-      - name: Install nasm (Windows x64)
-        if: runner.os == 'Windows' && matrix.name != 'Windows arm64'
-        run: choco install nasm -y
+      - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
       - name: Run tests
-        run: cargo test --workspace ${{ matrix.cargo_flags }}
+        run: cargo nextest run --cargo-profile test-fast --workspace ${{ matrix.cargo_flags }} --no-fail-fast
+      - name: Run doc tests
+        run: cargo test --doc --profile test-fast --workspace ${{ matrix.cargo_flags }}
 
   i686:
     name: Test (Linux i686)
@@ -73,7 +68,7 @@ jobs:
         with:
           key: cross-i686
       - name: Run tests (i686)
-        run: cross test --target i686-unknown-linux-gnu --workspace
+        run: cross test --profile test-fast --target i686-unknown-linux-gnu --workspace
 
   features:
     name: Feature permutations
@@ -81,11 +76,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get install -y nasm
+      - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
         with:
           key: features
       - name: Test threading + serialize
-        run: cargo test --workspace --no-default-features --features "threading,serialize"
+        run: cargo nextest run --cargo-profile test-fast --workspace --no-default-features --features "threading,serialize" --no-fail-fast
+      - name: Test asm (x86_64)
+        run: cargo nextest run --cargo-profile test-fast --features asm --lib --no-fail-fast
       - name: Check threading + channel-api
         run: cargo check --no-default-features --features "threading,channel-api"
       - name: Check threading + stop
@@ -135,9 +134,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get install -y nasm
       - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
       - name: Generate coverage
-        run: cargo llvm-cov --workspace --lcov --output-path lcov.info
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: "2"
+        run: cargo llvm-cov nextest --workspace --lcov --output-path lcov.info
       - name: Upload coverage
         uses: codecov/codecov-action@v5
         with:
