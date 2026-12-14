@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-14
+
+### Changed
+- **`cooptloop_trace` visibility:** marked `pub mod cooptloop_trace` `#[doc(hidden)]` in `src/lib.rs` and restricted producer instrumentation (`Record`, `begin_block`, `end_block`, `commit_block`, `record`) to `pub(crate)` in `src/cooptloop_trace.rs`, leaving only the trace collection helpers (`len`, `dropped`, `clear`, `dump_tsv`) `pub`.
+- **Documentation:** replaced the outdated `"All changes are additive"` claim in `README.md` / `README.crates.md` with accurate `0.2.x` migration notes (`FrameParameters::frame_hints` / `EncoderConfig` / `*SpeedSettings` struct additions, pure-Rust default features, `At<RateControlError>`), and updated Quick Start snippets to `0.2.1`.
+
 ## [0.2.0] - 2026-12-14
 
 ### Changed (BREAKING)

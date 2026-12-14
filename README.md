@@ -38,10 +38,10 @@ you. Use the raw API below only when you need direct control over the encoder.
 [dependencies]
 # Safe, pure-Rust default (#![forbid(unsafe_code)], no NASM/C toolchain).
 # Default feature is `threading`.
-zenrav1e = "0.2.0"
+zenrav1e = "0.2.1"
 
 # With SIMD assembly kernels (NASM 2.15+ on x86_64, C assembler on aarch64):
-# zenrav1e = { version = "0.2.0", features = ["asm"] }
+# zenrav1e = { version = "0.2.1", features = ["asm"] }
 ```
 
 > **Input is planar YCbCr, not RGB.** rav1e (like AV1 itself) encodes
@@ -167,10 +167,23 @@ ctx.set_stop(Arc::new(zenrav1e::Unstoppable));
 [`how-far`][how-far] so you can name them without direct dependencies; concrete
 implementations live in `almost-enough` and `how-far-along`.
 
-## Fork of rav1e
+## Fork of rav1e & 0.2 migration notes
 
-All changes are additive on top of upstream rav1e — every upstream video
-encoding capability is preserved.
+Upstream video encoding capabilities (intra, inter, switch frames, two-pass
+rate control) are preserved, with the following breaking changes in `0.2.x`
+relative to upstream `rav1e` and `0.1.x`:
+
+- **Struct additions (`FrameParameters`, `EncoderConfig`, `*SpeedSettings`):**
+  `FrameParameters::frame_hints` and new fields on `EncoderConfig` break
+  exhaustive struct literals — construct `FrameParameters` / `EncoderConfig`
+  with `..Default::default()` (or pass `frame_hints: None`), and construct
+  `*SpeedSettings` via `SpeedSettings::from_preset(n)` /
+  `SpeedSettings::default()`.
+- **Pure-Rust default features:** `default` is now `["threading"]`; `asm`,
+  `scenechange`, and `signal_support` moved to opt-in features (and `binaries`).
+- **Rate-control error tracing:** `RateControlConfig::from_summary_slice`
+  returns `Result<_, whereat::At<RateControlError>>` (inspect `.error()` or
+  propagate with `?`).
 
 ### Still-image encoding features
 

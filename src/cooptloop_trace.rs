@@ -37,19 +37,19 @@ use std::sync::{Mutex, PoisonError};
 /// `distortion` are NaN on decision rows (the winner's composition lives in
 /// its scope's eval rows).
 #[derive(Clone, Copy, Debug)]
-pub struct Record {
-  pub block_seq: u64,
-  pub bo_x: u16,
-  pub bo_y: u16,
-  pub bsize: u8,
-  pub row: u8,
-  pub lambda: f64,
-  pub rate_bits: f64,
-  pub distortion: f64,
-  pub cost: f64,
-  pub mode: u8,
-  pub tx_size: u8,
-  pub skip: u8,
+pub(crate) struct Record {
+  pub(crate) block_seq: u64,
+  pub(crate) bo_x: u16,
+  pub(crate) bo_y: u16,
+  pub(crate) bsize: u8,
+  pub(crate) row: u8,
+  pub(crate) lambda: f64,
+  pub(crate) rate_bits: f64,
+  pub(crate) distortion: f64,
+  pub(crate) cost: f64,
+  pub(crate) mode: u8,
+  pub(crate) tx_size: u8,
+  pub(crate) skip: u8,
 }
 
 static BUF: Mutex<Vec<Record>> = Mutex::new(Vec::new());
@@ -85,14 +85,14 @@ fn push(r: Record) {
 
 /// Open a decision scope: subsequent currency rows on this thread are stamped
 /// with this block's identity until [`end_block`].
-pub fn begin_block(bo_x: u16, bo_y: u16, bsize: u8) {
+pub(crate) fn begin_block(bo_x: u16, bo_y: u16, bsize: u8) {
   let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
   CTX.with(|c| c.set((seq, bo_x, bo_y, bsize)));
 }
 
 /// Write the decision row for the open scope and close it. No-op stamp-wise if
 /// no scope is open (the decision row then carries seq 0 — analyzer-visible).
-pub fn end_block(
+pub(crate) fn end_block(
   mode: u8, tx_size: u8, skip: bool, rd_cost: f64, lambda: f64,
 ) {
   let (seq, bx, by, bs) = CTX.with(Cell::get);
@@ -121,7 +121,7 @@ pub fn end_block(
 /// commit), which is what separates SURVIVING scopes from partition-leaves
 /// the search discarded — without it, frame-level aggregation over-counts
 /// (measured 5.9× on rate, 2026-07-11).
-pub fn commit_block(
+pub(crate) fn commit_block(
   bo_x: u16, bo_y: u16, bsize: u8, mode: u8, tx_size: u8, skip: bool,
   rd_cost: f64,
 ) {
@@ -144,7 +144,7 @@ pub fn commit_block(
 /// Append one currency evaluation (called from `compute_rd_cost[_scaled]`).
 /// `kind`: 0 = plain, 1 = scaled.
 #[inline]
-pub fn record(
+pub(crate) fn record(
   lambda: f64, rate_bits: f64, distortion: f64, cost: f64, kind: u8,
 ) {
   let (seq, bx, by, bs) = CTX.with(Cell::get);
