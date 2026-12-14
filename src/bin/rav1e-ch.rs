@@ -504,15 +504,8 @@ fn run() -> Result<(), error::CliError> {
     .with_parallel_gops(cli.slots);
 
   #[cfg(feature = "serialize")]
-  {
-    if let Some(save_config) = cli.save_config {
-      let mut out = File::create(save_config)
-        .map_err(|e| e.context("Cannot create configuration file"))?;
-      let s = toml::to_string(&cli.enc).unwrap();
-      out
-        .write_all(s.as_bytes())
-        .map_err(|e| e.context("Cannot write the configuration file"))?
-    }
+  if let Some(save_config) = cli.save_config {
+    write_saved_config(save_config, &cli.enc)?;
   }
 
   cli.io.output.write_header(

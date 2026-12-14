@@ -761,3 +761,17 @@ fn parse_config(matches: &CliOptions) -> Result<EncoderConfig, CliError> {
 
   Ok(cfg)
 }
+
+#[cfg(feature = "serialize")]
+pub fn write_saved_config(
+  path: impl AsRef<std::path::Path>, enc: &zenrav1e::EncoderConfig,
+) -> Result<(), CliError> {
+  let s = toml::to_string(enc)
+    .map_err(|e| e.context("Cannot serialize the configuration"))?;
+  let mut out = File::create(path)
+    .map_err(|e| e.context("Cannot create configuration file"))?;
+  out
+    .write_all(s.as_bytes())
+    .map_err(|e| e.context("Cannot write the configuration file"))?;
+  Ok(())
+}
