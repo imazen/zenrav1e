@@ -7,10 +7,10 @@ on:
     branches: [master]
 
 concurrency:
-  # Keep master pushes in unique non-cancelable groups; group PRs (including
-  # fork PRs) by head repo + branch so consecutive pushes supersede older runs
-  # without colliding with master or other forks.
-  group: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') && format('{0}-master-{1}', github.workflow, github.run_id) || format('{0}-{1}-{2}', github.workflow, github.event.pull_request.head.repo.full_name || github.repository, github.head_ref || github.ref_name) }}
+  # Keep master pushes in unique non-cancelable groups; key all other events
+  # by github.ref (`refs/pull/<N>/merge` isolates each PR by number without
+  # case-insensitive branch-name collisions).
+  group: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') && format('{0}-master-{1}', github.workflow, github.run_id) || format('{0}-{1}', github.workflow, github.ref) }}
   cancel-in-progress: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/master') }}
 
 env:
