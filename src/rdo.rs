@@ -893,7 +893,7 @@ pub fn compute_rd_cost<T: Pixel>(
   // COOPT_LOOP trace (analysis-only; the line does not exist without the
   // feature, so stock encodes are byte-identical).
   #[cfg(feature = "cooptloop_trace")]
-  crate::cooptloop_trace::record(
+  crate::cooptloop_trace::record_internal(
     fi.lambda,
     rate_in_bits,
     distortion.0 as f64,
@@ -915,7 +915,7 @@ pub(crate) fn compute_rd_cost_scaled<T: Pixel>(
   let lambda = fi.lambda * lambda_scale;
   let cost = lambda.mul_add(rate_in_bits, distortion.0 as f64);
   #[cfg(feature = "cooptloop_trace")]
-  crate::cooptloop_trace::record(
+  crate::cooptloop_trace::record_internal(
     lambda,
     rate_in_bits,
     distortion.0 as f64,
@@ -1270,7 +1270,7 @@ pub fn rdo_mode_decision<T: Pixel>(
   // search inherit its (seq, bo, bsize) stamp; `end_block` at the return
   // writes the decision row (analysis-only; compiled out without the feature).
   #[cfg(feature = "cooptloop_trace")]
-  crate::cooptloop_trace::begin_block(
+  crate::cooptloop_trace::begin_block_internal(
     tile_bo.0.x as u16,
     tile_bo.0.y as u16,
     bsize as u8,
@@ -1431,7 +1431,7 @@ pub fn rdo_mode_decision<T: Pixel>(
   assert!(best.rd_cost >= 0_f64);
 
   #[cfg(feature = "cooptloop_trace")]
-  crate::cooptloop_trace::end_block(
+  crate::cooptloop_trace::end_block_internal(
     best.pred_mode_luma as u8,
     best.tx_size as u8,
     best.skip,

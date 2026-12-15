@@ -27,6 +27,8 @@
 //! silently truncated. Call [`crate::cooptloop_trace::clear`] between encodes so
 //! one trace maps to one encode.
 
+#![allow(deprecated)]
+
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -37,6 +39,11 @@ use std::sync::{Mutex, PoisonError};
 /// `distortion` are NaN on decision rows (the winner's composition lives in
 /// its scope's eval rows).
 #[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+#[deprecated(
+  since = "0.2.1",
+  note = "internal COOPT_LOOP instrumentation; will become crate-private in 0.3.0"
+)]
 pub struct Record {
   pub block_seq: u64,
   pub bo_x: u16,
@@ -85,14 +92,34 @@ fn push(r: Record) {
 
 /// Open a decision scope: subsequent currency rows on this thread are stamped
 /// with this block's identity until [`end_block`].
+#[doc(hidden)]
+#[deprecated(
+  since = "0.2.1",
+  note = "internal COOPT_LOOP instrumentation; will become crate-private in 0.3.0"
+)]
 pub fn begin_block(bo_x: u16, bo_y: u16, bsize: u8) {
+  begin_block_internal(bo_x, bo_y, bsize);
+}
+
+pub(crate) fn begin_block_internal(bo_x: u16, bo_y: u16, bsize: u8) {
   let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
   CTX.with(|c| c.set((seq, bo_x, bo_y, bsize)));
 }
 
 /// Write the decision row for the open scope and close it. No-op stamp-wise if
 /// no scope is open (the decision row then carries seq 0 — analyzer-visible).
+#[doc(hidden)]
+#[deprecated(
+  since = "0.2.1",
+  note = "internal COOPT_LOOP instrumentation; will become crate-private in 0.3.0"
+)]
 pub fn end_block(
+  mode: u8, tx_size: u8, skip: bool, rd_cost: f64, lambda: f64,
+) {
+  end_block_internal(mode, tx_size, skip, rd_cost, lambda);
+}
+
+pub(crate) fn end_block_internal(
   mode: u8, tx_size: u8, skip: bool, rd_cost: f64, lambda: f64,
 ) {
   let (seq, bx, by, bs) = CTX.with(Cell::get);
@@ -121,7 +148,19 @@ pub fn end_block(
 /// commit), which is what separates SURVIVING scopes from partition-leaves
 /// the search discarded — without it, frame-level aggregation over-counts
 /// (measured 5.9× on rate, 2026-07-11).
+#[doc(hidden)]
+#[deprecated(
+  since = "0.2.1",
+  note = "internal COOPT_LOOP instrumentation; will become crate-private in 0.3.0"
+)]
 pub fn commit_block(
+  bo_x: u16, bo_y: u16, bsize: u8, mode: u8, tx_size: u8, skip: bool,
+  rd_cost: f64,
+) {
+  commit_block_internal(bo_x, bo_y, bsize, mode, tx_size, skip, rd_cost);
+}
+
+pub(crate) fn commit_block_internal(
   bo_x: u16, bo_y: u16, bsize: u8, mode: u8, tx_size: u8, skip: bool,
   rd_cost: f64,
 ) {
@@ -144,7 +183,19 @@ pub fn commit_block(
 /// Append one currency evaluation (called from `compute_rd_cost[_scaled]`).
 /// `kind`: 0 = plain, 1 = scaled.
 #[inline]
+#[doc(hidden)]
+#[deprecated(
+  since = "0.2.1",
+  note = "internal COOPT_LOOP instrumentation; will become crate-private in 0.3.0"
+)]
 pub fn record(
+  lambda: f64, rate_bits: f64, distortion: f64, cost: f64, kind: u8,
+) {
+  record_internal(lambda, rate_bits, distortion, cost, kind);
+}
+
+#[inline]
+pub(crate) fn record_internal(
   lambda: f64, rate_bits: f64, distortion: f64, cost: f64, kind: u8,
 ) {
   let (seq, bx, by, bs) = CTX.with(Cell::get);

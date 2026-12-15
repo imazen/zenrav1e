@@ -4432,7 +4432,7 @@ pub fn encode_block_with_modes<T: Pixel, W: Writer>(
   // block (compiled out without the feature).
   #[cfg(feature = "cooptloop_trace")]
   if enc_stats.is_some() {
-    crate::cooptloop_trace::commit_block(
+    crate::cooptloop_trace::commit_block_internal(
       tile_bo.0.x as u16,
       tile_bo.0.y as u16,
       bsize as u8,
@@ -5123,7 +5123,7 @@ fn encode_partition_topdown<T: Pixel, W: Writer>(
       // survivor-marking counterpart of the `encode_block_with_modes`
       // (bottomup/replay) site. Compiled out without the feature.
       #[cfg(feature = "cooptloop_trace")]
-      crate::cooptloop_trace::commit_block(
+      crate::cooptloop_trace::commit_block_internal(
         tile_bo.0.x as u16,
         tile_bo.0.y as u16,
         bsize as u8,
