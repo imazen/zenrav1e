@@ -175,7 +175,7 @@ usability. They should not be flagged.
 | `prelude::SpeedSettings` + sub-structs | ravif constructs and mutates all fields |
 | `prelude::SegmentationLevel`, `SGRComplexityLevel`, `SceneDetectionSpeed` | ravif uses variants directly |
 | `prelude::PredictionModesSetting` | ravif uses `ComplexAll` / `Simple` |
-| `config::GrainTableSegment`, `NoiseGenArgs`, `NUM_*`, `TransferFunction` | Required to construct `EncoderConfig::film_grain_params`; from `av1_grain` crate, re-exported so callers don't need a direct av1-grain dependency |
+| `config::GrainTableSegment`, `NoiseGenArgs`, `NUM_*`, `TransferFunction` | Required to construct `EncoderConfig::film_grain_params`; re-exported from the private film-grain module |
 | `config::CpuFeatureLevel` | In `SpeedSettings` + `predict_intra` signature; useful for diagnostic display |
 | `prelude::Sequence::tiling: TilingInfo` | `TilingInfo` is needed; arises because `Sequence` is pub |
 | `prelude::context::RcData` | Multi-pass rate control API (`rc_receive_pass_data`) |

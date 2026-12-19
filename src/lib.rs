@@ -155,6 +155,7 @@ mod token_cdfs;
 mod av_scenechange;
 
 mod api;
+mod film_grain;
 mod frame;
 mod header;
 

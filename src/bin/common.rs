@@ -742,8 +742,8 @@ fn parse_config(matches: &CliOptions) -> Result<EncoderConfig, CliError> {
   if let Some(table_file) = matches.film_grain_table.as_ref() {
     let contents = std::fs::read_to_string(table_file)
       .expect("Failed to read film grain table file");
-    let table = av1_grain::parse_grain_table(&contents)
-      .expect("Failed to parse film grain table");
+    let table =
+      parse_grain_table(&contents).expect("Failed to parse film grain table");
     if !table.is_empty() {
       cfg.film_grain_params = Some(table);
     }

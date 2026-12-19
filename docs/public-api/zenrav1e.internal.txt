@@ -13,11 +13,11 @@
 #   pub types (struct/enum/trait/alias)        78
 #   pub consts/statics                        161
 #   free functions                             12
-#   inherent methods                          323
+#   inherent methods                          324
 #   struct fields                             222
 #   enum variants                              19
 #   re-exports                                  1
-#   trait roster entries (type × trait)       205
+#   trait roster entries (type × trait)       207
 #   auto-trait-complete types                  32
 #   auto-trait exceptions                      23
 #
@@ -26,10 +26,10 @@
 #   context                         403
 #   data                              1
 #   fuzzing                          13
-#   prelude                          37
+#   prelude                          38
 #   tiling                          298
 
-## items (817 lines)
+## items (818 lines)
 
 #[repr(C)] pub struct context::CDFContext
 #[repr(C)] pub struct context::NMVComponent
@@ -346,6 +346,7 @@ pub fn fuzzing::fuzz_construct_context_bytes(&[u8])
 pub fn fuzzing::fuzz_encode(fuzzing::ArbitraryEncoder)
 pub fn fuzzing::fuzz_encode_bytes(&[u8])
 pub fn prelude::Config::tiling_info(&self) -> prelude::ConfigResult<tiling::TilingInfo>
+pub fn prelude::GrainTableSegment::assert_fields_are_eq(&self)
 pub fn prelude::InvalidConfig::assert_fields_are_eq(&self)
 pub fn prelude::PredictionMode::predict_inter<T: v_frame::pixel::Pixel>(self, &encoder::FrameInvariants<T>, tiling::TileRect, usize, v_frame::plane::PlaneOffset, &mut tiling::PlaneRegionMut<'_, T>, usize, usize, [partition::RefType; 2], [mc::MotionVector; 2], &mut predict::InterCompoundBuffers)
 pub fn prelude::PredictionMode::predict_inter_compound<T: v_frame::pixel::Pixel>(self, &encoder::FrameInvariants<T>, tiling::TileRect, usize, v_frame::plane::PlaneOffset, &mut tiling::PlaneRegionMut<'_, T>, usize, usize, [partition::RefType; 2], [mc::MotionVector; 2], &mut predict::InterCompoundBuffers)
@@ -849,7 +850,7 @@ pub tiling::TilingInfo::tile_height_sb: usize
 pub tiling::TilingInfo::tile_rows_log2: usize
 pub tiling::TilingInfo::tile_width_sb: usize
 
-## trait impls (94 types)
+## trait impls (96 types)
 
 config::CpuFeatureLevel: TrivialClone
 context::Block: Clone, Copy, Default, TrivialClone
@@ -890,6 +891,7 @@ prelude::InvalidConfig: TrivialClone
 prelude::MasteringDisplay: TrivialClone
 prelude::MatrixCoefficients: TrivialClone
 prelude::MotionSpeedSettings: TrivialClone
+prelude::NoiseGenArgs: TrivialClone
 prelude::PaletteMode: TrivialClone
 prelude::PartitionRange: TrivialClone
 prelude::PartitionSpeedSettings: TrivialClone
@@ -905,6 +907,7 @@ prelude::Sequence: TrivialClone
 prelude::SpeedSettings: TrivialClone
 prelude::TopdownPartitionPrune: TrivialClone
 prelude::TransferCharacteristics: TrivialClone
+prelude::TransferFunction: TrivialClone
 prelude::TransformSpeedSettings: TrivialClone
 prelude::Tune: TrivialClone
 prelude::TxType: TrivialClone

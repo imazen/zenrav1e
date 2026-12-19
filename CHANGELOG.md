@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Film-grain support now lives inside zenrav1e. Use the existing
+  `zenrav1e::config::GrainTableSegment` and prelude re-exports in place of
+  types imported directly from `av1-grain`. The table helpers report
+  `At<std::io::Error>` for writing and `At<GrainTableParseError>` for parsing.
+
 ## [0.2.1] - 2026-12-14
 
 ### Changed
