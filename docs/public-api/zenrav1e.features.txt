@@ -11,7 +11,7 @@
 #
 #   inherent methods                            9
 #   re-exports                                  6
-#   trait roster entries (type × trait)        57
+#   trait roster entries (type × trait)        59
 #   conditional trait impls (verbatim)          7
 #
 # per-module pub lines:
@@ -36,7 +36,7 @@ pub fn prelude::Context<T>::set_pulse(&mut self, how_far::pulse::SharedPulse)
 pub fn prelude::Context<T>::set_stop(&mut self, alloc::rcs::arc::Arc<dyn enough::Stop>)
 pub fn prelude::Context<T>::share_pulse(&mut self, &dyn how_far::pulse::Pulse) -> core::result::Result<(), how_far::pulse::PlanError>
 
-## trait impls (30 types)
+## trait impls (31 types)
 
 data::EncoderStats: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
 prelude::BlockSize: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
@@ -49,6 +49,7 @@ prelude::ContentLight: serde_core::de::Deserialize<'de>, serde_core::ser::Serial
 prelude::EncoderConfig: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
 prelude::EncoderStatus: From<enough::reason::StopReason>, enough::reason::AsStopReason
 prelude::FrameType: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
+prelude::GrainTableSegment: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
 prelude::MasteringDisplay: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
 prelude::MatrixCoefficients: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize
 prelude::MotionSpeedSettings: serde_core::de::Deserialize<'de>, serde_core::ser::Serialize

@@ -6,31 +6,31 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenrav1e.txt 1181 lines (supported surface) | zenrav1e.features.txt 52 added (features: stop,serialize) | zenrav1e.internal.txt 935 lines (1421 hidden + 41 excluded-feature)
+# files: zenrav1e.txt 1282 lines (supported surface) | zenrav1e.features.txt 53 added (features: stop,serialize) | zenrav1e.internal.txt 938 lines (1424 hidden + 41 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 9
-#   pub types (struct/enum/trait/alias)       110
-#   pub consts/statics                         43
-#   free functions                             11
-#   inherent methods                          153
-#   struct fields                             433
-#   enum variants                             412
-#   re-exports                                 29
-#   trait roster entries (type × trait)       239
-#   auto-trait-complete types                  41
+#   pub types (struct/enum/trait/alias)       121
+#   pub consts/statics                         57
+#   free functions                             15
+#   inherent methods                          162
+#   struct fields                             514
+#   enum variants                             418
+#   re-exports                                 20
+#   trait roster entries (type × trait)       251
+#   auto-trait-complete types                  44
 #   auto-trait exceptions                       5
 #
 # per-module pub lines:
 #   (root)                          158
 #   color                            69
-#   config                          117
+#   config                          146
 #   data                             45
-#   prelude                         804
+#   prelude                         891
 #   version                           7
 
-## items (1123 lines)
+## items (1221 lines)
 
 pub mod zenrav1e
 pub use At
@@ -116,13 +116,6 @@ pub color::MasteringDisplay::min_luminance: u32
 pub color::MasteringDisplay::primaries: [prelude::ChromaticityPoint; 3]
 pub color::MasteringDisplay::white_point: prelude::ChromaticityPoint
 pub mod config
-pub use config::GrainTableSegment
-pub use config::NUM_UV_COEFFS
-pub use config::NUM_UV_POINTS
-pub use config::NUM_Y_COEFFS
-pub use config::NUM_Y_POINTS
-pub use config::NoiseGenArgs
-pub use config::TransferFunction
 pub enum config::CpuFeatureLevel
 pub config::CpuFeatureLevel::RUST
 pub fn config::CpuFeatureLevel::descriptions() -> [(&'static [&'static str], &'static [&'static str]); 1]
@@ -174,6 +167,12 @@ pub config::PredictionModesSetting::Simple
 pub enum config::RateControlError [also: prelude, prelude::config]
 pub config::RateControlError::CorruptedSummary(alloc::string::String)
 pub config::RateControlError::InvalidVersion(i64)
+pub enum config::TransferFunction [also: prelude, prelude::config]
+pub config::TransferFunction::BT1886
+pub config::TransferFunction::SMPTE2084
+pub fn prelude::TransferFunction::from_linear(self, f32) -> f32
+pub fn prelude::TransferFunction::mid_tone(self) -> f32
+pub fn prelude::TransferFunction::to_linear(self, f32) -> f32
 pub fn prelude::Config::new() -> Self
 pub fn prelude::Config::with_encoder_config(self, prelude::EncoderConfig) -> Self
 pub const fn prelude::Config::with_rate_control(self, prelude::RateControlConfig) -> Self [also: (root)]
@@ -193,7 +192,7 @@ pub config::EncoderConfig::enable_timing_info: bool
 pub config::EncoderConfig::enable_trellis: bool
 pub config::EncoderConfig::enable_vaq: bool
 pub config::EncoderConfig::error_resilient: bool
-pub config::EncoderConfig::film_grain_params: core::option::Option<alloc::vec::Vec<av1_grain::GrainTableSegment>>
+pub config::EncoderConfig::film_grain_params: core::option::Option<alloc::vec::Vec<prelude::GrainTableSegment>>
 pub config::EncoderConfig::height: usize
 pub config::EncoderConfig::level_idx: core::option::Option<u8>
 pub config::EncoderConfig::low_latency: bool
@@ -227,6 +226,35 @@ pub fn prelude::EncoderConfig::render_size(&self) -> (usize, usize)
 pub fn prelude::EncoderConfig::set_key_frame_interval(&mut self, u64, u64)
 pub const fn prelude::EncoderConfig::temporal_rdo(&self) -> bool [also: (root)]
 pub fn prelude::EncoderConfig::with_speed_preset(u8) -> Self
+pub struct config::GrainTableSegment [also: prelude, prelude::config]
+pub config::GrainTableSegment::ar_coeff_lag: u8
+pub config::GrainTableSegment::ar_coeff_shift: u8
+pub config::GrainTableSegment::ar_coeffs_cb: arrayvec::arrayvec::ArrayVec<i8, NUM_UV_COEFFS>
+pub config::GrainTableSegment::ar_coeffs_cr: arrayvec::arrayvec::ArrayVec<i8, NUM_UV_COEFFS>
+pub config::GrainTableSegment::ar_coeffs_y: arrayvec::arrayvec::ArrayVec<i8, NUM_Y_COEFFS>
+pub config::GrainTableSegment::cb_luma_mult: u8
+pub config::GrainTableSegment::cb_mult: u8
+pub config::GrainTableSegment::cb_offset: u16
+pub config::GrainTableSegment::chroma_scaling_from_luma: bool
+pub config::GrainTableSegment::cr_luma_mult: u8
+pub config::GrainTableSegment::cr_mult: u8
+pub config::GrainTableSegment::cr_offset: u16
+pub config::GrainTableSegment::end_time: u64
+pub config::GrainTableSegment::grain_scale_shift: u8
+pub config::GrainTableSegment::overlap_flag: bool
+pub config::GrainTableSegment::random_seed: u16
+pub config::GrainTableSegment::scaling_points_cb: arrayvec::arrayvec::ArrayVec<[u8; 2], NUM_UV_POINTS>
+pub config::GrainTableSegment::scaling_points_cr: arrayvec::arrayvec::ArrayVec<[u8; 2], NUM_UV_POINTS>
+pub config::GrainTableSegment::scaling_points_y: arrayvec::arrayvec::ArrayVec<[u8; 2], NUM_Y_POINTS>
+pub config::GrainTableSegment::scaling_shift: u8
+pub config::GrainTableSegment::start_time: u64
+pub struct config::NoiseGenArgs [also: prelude, prelude::config]
+pub config::NoiseGenArgs::chroma_grain: bool
+pub config::NoiseGenArgs::height: u32
+pub config::NoiseGenArgs::iso_setting: u32
+pub config::NoiseGenArgs::random_seed: core::option::Option<u16>
+pub config::NoiseGenArgs::transfer_function: prelude::TransferFunction
+pub config::NoiseGenArgs::width: u32
 pub struct config::RateControlConfig [also: prelude, prelude::config]
 pub fn prelude::RateControlConfig::from_summary_slice(&[u8]) -> core::result::Result<Self, whereat::at::At<prelude::RateControlError>>
 pub fn prelude::RateControlConfig::new() -> Self
@@ -248,6 +276,10 @@ pub config::SpeedSettings::segmentation: prelude::SegmentationLevel
 pub config::SpeedSettings::sgr_complexity: prelude::SGRComplexityLevel
 pub config::SpeedSettings::transform: prelude::TransformSpeedSettings
 pub fn prelude::SpeedSettings::from_preset(u8) -> Self
+pub const config::NUM_UV_COEFFS: usize [also: prelude, prelude::config]
+pub const config::NUM_UV_POINTS: usize [also: prelude, prelude::config]
+pub const config::NUM_Y_COEFFS: usize [also: prelude, prelude::config]
+pub const config::NUM_Y_POINTS: usize [also: prelude, prelude::config]
 pub mod data
 pub use data::CastFromPrimitive
 pub use data::Frame
@@ -300,7 +332,6 @@ pub fn prelude::Rational::as_f64(self) -> f64
 pub const fn prelude::Rational::from_reciprocal(Self) -> Self [also: (root)]
 pub const fn prelude::Rational::new(u64, u64) -> Self [also: (root)]
 pub mod prelude
-pub use prelude::<<av1_grain::*>>
 pub use prelude::CastFromPrimitive
 pub use prelude::ChromaSampling
 pub use prelude::Frame
@@ -379,7 +410,6 @@ pub prelude::color::MasteringDisplay::min_luminance: u32
 pub prelude::color::MasteringDisplay::primaries: [prelude::ChromaticityPoint; 3]
 pub prelude::color::MasteringDisplay::white_point: prelude::ChromaticityPoint
 pub mod prelude::config
-pub use prelude::config::<<av1_grain::*>>
 pub use prelude::config::TilingInfo
 pub prelude::config::InvalidConfig::ColorConfigurationMismatch
 pub prelude::config::InvalidConfig::InvalidAspectRatioDen(usize)
@@ -440,6 +470,11 @@ pub prelude::config::SegmentationLevel::Complex
 pub prelude::config::SegmentationLevel::Disabled
 pub prelude::config::SegmentationLevel::Full
 pub prelude::config::SegmentationLevel::Simple
+pub prelude::config::TransferFunction::BT1886
+pub prelude::config::TransferFunction::SMPTE2084
+pub fn prelude::TransferFunction::from_linear(self, f32) -> f32
+pub fn prelude::TransferFunction::mid_tone(self) -> f32
+pub fn prelude::TransferFunction::to_linear(self, f32) -> f32
 pub prelude::config::CoeffRdStack::preserve_guards: bool
 pub prelude::config::CoeffRdStack::rounding_bias: u8
 pub prelude::config::CoeffRdStack::trellis_lambda_scale: f64
@@ -461,7 +496,7 @@ pub prelude::config::EncoderConfig::enable_timing_info: bool
 pub prelude::config::EncoderConfig::enable_trellis: bool
 pub prelude::config::EncoderConfig::enable_vaq: bool
 pub prelude::config::EncoderConfig::error_resilient: bool
-pub prelude::config::EncoderConfig::film_grain_params: core::option::Option<alloc::vec::Vec<av1_grain::GrainTableSegment>>
+pub prelude::config::EncoderConfig::film_grain_params: core::option::Option<alloc::vec::Vec<prelude::GrainTableSegment>>
 pub prelude::config::EncoderConfig::height: usize
 pub prelude::config::EncoderConfig::level_idx: core::option::Option<u8>
 pub prelude::config::EncoderConfig::low_latency: bool
@@ -494,9 +529,36 @@ pub fn prelude::EncoderConfig::is_hdr(&self) -> bool
 pub fn prelude::EncoderConfig::render_size(&self) -> (usize, usize)
 pub fn prelude::EncoderConfig::set_key_frame_interval(&mut self, u64, u64)
 pub fn prelude::EncoderConfig::with_speed_preset(u8) -> Self
+pub prelude::config::GrainTableSegment::ar_coeff_lag: u8
+pub prelude::config::GrainTableSegment::ar_coeff_shift: u8
+pub prelude::config::GrainTableSegment::ar_coeffs_cb: arrayvec::arrayvec::ArrayVec<i8, NUM_UV_COEFFS>
+pub prelude::config::GrainTableSegment::ar_coeffs_cr: arrayvec::arrayvec::ArrayVec<i8, NUM_UV_COEFFS>
+pub prelude::config::GrainTableSegment::ar_coeffs_y: arrayvec::arrayvec::ArrayVec<i8, NUM_Y_COEFFS>
+pub prelude::config::GrainTableSegment::cb_luma_mult: u8
+pub prelude::config::GrainTableSegment::cb_mult: u8
+pub prelude::config::GrainTableSegment::cb_offset: u16
+pub prelude::config::GrainTableSegment::chroma_scaling_from_luma: bool
+pub prelude::config::GrainTableSegment::cr_luma_mult: u8
+pub prelude::config::GrainTableSegment::cr_mult: u8
+pub prelude::config::GrainTableSegment::cr_offset: u16
+pub prelude::config::GrainTableSegment::end_time: u64
+pub prelude::config::GrainTableSegment::grain_scale_shift: u8
+pub prelude::config::GrainTableSegment::overlap_flag: bool
+pub prelude::config::GrainTableSegment::random_seed: u16
+pub prelude::config::GrainTableSegment::scaling_points_cb: arrayvec::arrayvec::ArrayVec<[u8; 2], NUM_UV_POINTS>
+pub prelude::config::GrainTableSegment::scaling_points_cr: arrayvec::arrayvec::ArrayVec<[u8; 2], NUM_UV_POINTS>
+pub prelude::config::GrainTableSegment::scaling_points_y: arrayvec::arrayvec::ArrayVec<[u8; 2], NUM_Y_POINTS>
+pub prelude::config::GrainTableSegment::scaling_shift: u8
+pub prelude::config::GrainTableSegment::start_time: u64
 pub prelude::config::MotionSpeedSettings::include_near_mvs: bool
 pub prelude::config::MotionSpeedSettings::me_allow_full_search: bool
 pub prelude::config::MotionSpeedSettings::use_satd_subpel: bool
+pub prelude::config::NoiseGenArgs::chroma_grain: bool
+pub prelude::config::NoiseGenArgs::height: u32
+pub prelude::config::NoiseGenArgs::iso_setting: u32
+pub prelude::config::NoiseGenArgs::random_seed: core::option::Option<u16>
+pub prelude::config::NoiseGenArgs::transfer_function: prelude::TransferFunction
+pub prelude::config::NoiseGenArgs::width: u32
 pub fn prelude::PartitionRange::new(prelude::BlockSize, prelude::BlockSize) -> Self
 pub prelude::config::PartitionSpeedSettings::encode_bottomup: bool
 pub prelude::config::PartitionSpeedSettings::mixed_3way_partitions: bool
@@ -788,6 +850,11 @@ pub prelude::TransferCharacteristics::SRGB
 pub prelude::TransferCharacteristics::Unspecified
 pub fn prelude::TransferCharacteristics::descriptions() -> [(&'static [&'static str], &'static [&'static str]); 17]
 pub fn prelude::TransferCharacteristics::variants() -> [&'static str; 17]
+pub prelude::TransferFunction::BT1886
+pub prelude::TransferFunction::SMPTE2084
+pub fn prelude::TransferFunction::from_linear(self, f32) -> f32
+pub fn prelude::TransferFunction::mid_tone(self) -> f32
+pub fn prelude::TransferFunction::to_linear(self, f32) -> f32
 #[repr(C)] pub enum prelude::Tune
 pub prelude::Tune::Psnr
 pub prelude::Tune::Psychovisual
@@ -855,7 +922,7 @@ pub prelude::EncoderConfig::enable_timing_info: bool
 pub prelude::EncoderConfig::enable_trellis: bool
 pub prelude::EncoderConfig::enable_vaq: bool
 pub prelude::EncoderConfig::error_resilient: bool
-pub prelude::EncoderConfig::film_grain_params: core::option::Option<alloc::vec::Vec<av1_grain::GrainTableSegment>>
+pub prelude::EncoderConfig::film_grain_params: core::option::Option<alloc::vec::Vec<prelude::GrainTableSegment>>
 pub prelude::EncoderConfig::height: usize
 pub prelude::EncoderConfig::level_idx: core::option::Option<u8>
 pub prelude::EncoderConfig::low_latency: bool
@@ -895,6 +962,27 @@ pub prelude::FrameParameters::frame_hints: core::option::Option<alloc::rcs::arc:
 pub prelude::FrameParameters::frame_type_override: prelude::FrameTypeOverride
 pub prelude::FrameParameters::opaque: core::option::Option<prelude::Opaque>
 pub prelude::FrameParameters::t35_metadata: alloc::boxed::Box<[prelude::T35]>
+pub prelude::GrainTableSegment::ar_coeff_lag: u8
+pub prelude::GrainTableSegment::ar_coeff_shift: u8
+pub prelude::GrainTableSegment::ar_coeffs_cb: arrayvec::arrayvec::ArrayVec<i8, NUM_UV_COEFFS>
+pub prelude::GrainTableSegment::ar_coeffs_cr: arrayvec::arrayvec::ArrayVec<i8, NUM_UV_COEFFS>
+pub prelude::GrainTableSegment::ar_coeffs_y: arrayvec::arrayvec::ArrayVec<i8, NUM_Y_COEFFS>
+pub prelude::GrainTableSegment::cb_luma_mult: u8
+pub prelude::GrainTableSegment::cb_mult: u8
+pub prelude::GrainTableSegment::cb_offset: u16
+pub prelude::GrainTableSegment::chroma_scaling_from_luma: bool
+pub prelude::GrainTableSegment::cr_luma_mult: u8
+pub prelude::GrainTableSegment::cr_mult: u8
+pub prelude::GrainTableSegment::cr_offset: u16
+pub prelude::GrainTableSegment::end_time: u64
+pub prelude::GrainTableSegment::grain_scale_shift: u8
+pub prelude::GrainTableSegment::overlap_flag: bool
+pub prelude::GrainTableSegment::random_seed: u16
+pub prelude::GrainTableSegment::scaling_points_cb: arrayvec::arrayvec::ArrayVec<[u8; 2], NUM_UV_POINTS>
+pub prelude::GrainTableSegment::scaling_points_cr: arrayvec::arrayvec::ArrayVec<[u8; 2], NUM_UV_POINTS>
+pub prelude::GrainTableSegment::scaling_points_y: arrayvec::arrayvec::ArrayVec<[u8; 2], NUM_Y_POINTS>
+pub prelude::GrainTableSegment::scaling_shift: u8
+pub prelude::GrainTableSegment::start_time: u64
 pub prelude::MasteringDisplay::max_luminance: u32
 pub prelude::MasteringDisplay::min_luminance: u32
 pub prelude::MasteringDisplay::primaries: [prelude::ChromaticityPoint; 3]
@@ -903,6 +991,12 @@ pub struct prelude::MotionSpeedSettings [also: prelude::config]
 pub prelude::MotionSpeedSettings::include_near_mvs: bool
 pub prelude::MotionSpeedSettings::me_allow_full_search: bool
 pub prelude::MotionSpeedSettings::use_satd_subpel: bool
+pub prelude::NoiseGenArgs::chroma_grain: bool
+pub prelude::NoiseGenArgs::height: u32
+pub prelude::NoiseGenArgs::iso_setting: u32
+pub prelude::NoiseGenArgs::random_seed: core::option::Option<u16>
+pub prelude::NoiseGenArgs::transfer_function: prelude::TransferFunction
+pub prelude::NoiseGenArgs::width: u32
 pub struct prelude::Opaque(_)
 pub fn prelude::Opaque::downcast<T: core::any::Any + core::marker::Send + core::marker::Sync>(self) -> core::result::Result<alloc::boxed::Box<T>, prelude::Opaque>
 pub fn prelude::Opaque::new<T: core::any::Any + core::marker::Send + core::marker::Sync>(T) -> Self
@@ -1017,12 +1111,16 @@ pub prelude::TransformSpeedSettings::rdo_tx_type_override: core::option::Option<
 pub prelude::TransformSpeedSettings::reduced_tx_set: bool
 pub prelude::TransformSpeedSettings::tx_domain_distortion: bool
 pub prelude::TransformSpeedSettings::tx_domain_rate: bool
+pub const prelude::DEFAULT_GRAIN_SEED: u16 [also: prelude::config]
 pub trait prelude::IntoFrame<T: v_frame::pixel::Pixel>
 pub fn prelude::IntoFrame::into(self) -> (core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
 pub fn (alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>, core::option::Option<prelude::FrameParameters>)::into(self) -> (core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
 pub fn (alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>, prelude::FrameParameters)::into(self) -> (core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
 pub fn (v_frame::frame::Frame<T>, core::option::Option<prelude::FrameParameters>)::into(self) -> (core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
 pub fn (v_frame::frame::Frame<T>, prelude::FrameParameters)::into(self) -> (core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>, core::option::Option<prelude::FrameParameters>)
+pub fn prelude::generate_photon_noise_params(u64, u64, prelude::NoiseGenArgs) -> prelude::GrainTableSegment [also: prelude::config]
+pub fn prelude::write_grain_table<P: core::convert::AsRef<std::path::Path>>(P, &[prelude::GrainTableSegment]) -> core::result::Result<(), whereat::at::At<core::io::error::Error>> [also: prelude::config]
+pub type prelude::ScalingPoints = arrayvec::arrayvec::ArrayVec<[u8; 2], NUM_Y_POINTS> [also: prelude::config]
 pub mod version
 pub fn version::full() -> alloc::string::String
 pub fn version::hash() -> alloc::string::String
@@ -1112,7 +1210,7 @@ pub EncoderConfig::enable_timing_info: bool
 pub EncoderConfig::enable_trellis: bool
 pub EncoderConfig::enable_vaq: bool
 pub EncoderConfig::error_resilient: bool
-pub EncoderConfig::film_grain_params: core::option::Option<alloc::vec::Vec<av1_grain::GrainTableSegment>>
+pub EncoderConfig::film_grain_params: core::option::Option<alloc::vec::Vec<prelude::GrainTableSegment>>
 pub EncoderConfig::height: usize
 pub EncoderConfig::level_idx: core::option::Option<u8>
 pub EncoderConfig::low_latency: bool
@@ -1156,7 +1254,7 @@ pub Packet::rec: core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame
 pub Packet::source: core::option::Option<alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>>
 pub type ConfigResult<T> = core::result::Result<T, prelude::InvalidConfig> [also: prelude, prelude::config]
 
-## trait impls (52 types)
+## trait impls (55 types)
 
 (alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>, core::option::Option<prelude::FrameParameters>): prelude::IntoFrame<T>
 (alloc::rcs::arc::Arc<v_frame::frame::Frame<T>>, prelude::FrameParameters): prelude::IntoFrame<T>
@@ -1181,10 +1279,12 @@ prelude::FrameHints: Clone, Debug, Default
 prelude::FrameParameters: Debug, Default
 prelude::FrameType: Clone, Copy, Debug, Display, Eq, PartialEq
 prelude::FrameTypeOverride: Clone, Copy, Debug, Default, Eq, PartialEq, num_traits::cast::FromPrimitive
+prelude::GrainTableSegment: Clone, Debug, Eq, PartialEq
 prelude::InvalidConfig: Clone, Copy, Debug, Display, Eq, Error, PartialEq
 prelude::MasteringDisplay: Clone, Copy, Debug
 prelude::MatrixCoefficients: Clone, Copy, Debug, Default, Display, Eq, FromStr, PartialEq, num_traits::cast::FromPrimitive
 prelude::MotionSpeedSettings: Clone, Copy, Debug
+prelude::NoiseGenArgs: Clone, Copy, Debug
 prelude::Opaque: Debug
 prelude::Packet<T>: Debug, Display, PartialEq
 prelude::PaletteMode: Clone, Copy, Debug, Default, Display, Eq, FromStr, PartialEq
@@ -1206,6 +1306,7 @@ prelude::SpeedSettings: Clone, Copy, Debug, Default
 prelude::T35: Clone, Debug, Default
 prelude::TopdownPartitionPrune: Clone, Copy, Debug, Default, PartialEq
 prelude::TransferCharacteristics: Clone, Copy, Debug, Default, Display, Eq, FromStr, PartialEq, num_traits::cast::FromPrimitive
+prelude::TransferFunction: Clone, Copy, Debug, Eq, PartialEq
 prelude::TransformSpeedSettings: Clone, Copy, Debug
 prelude::Tune: Clone, Copy, Debug, Default, Display, Eq, FromStr, PartialEq
 prelude::TxType: Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd
@@ -1213,7 +1314,7 @@ v_frame::frame::Frame<T>: prelude::IntoFrame<T>
 
 ## auto traits
 
-41 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+44 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
 prelude::Config: !RefUnwindSafe !UnwindSafe
 prelude::Context<T>: !Freeze !RefUnwindSafe !Send !Sync !Unpin !UnwindSafe
 prelude::FrameParameters: !RefUnwindSafe !UnwindSafe

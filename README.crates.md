@@ -267,6 +267,9 @@ BSD-2-Clause, with the Alliance for Open Media Patent License 1.0 (see
 [PATENTS](https://github.com/imazen/zenrav1e/blob/master/PATENTS)). Our additions
 and improvements are dual-licensed (AGPL-3.0 or commercial) as above.
 
+The private film-grain module incorporates av1-grain 0.2.5. Its original
+BSD-2-Clause notice is included in [src/film_grain/LICENSE](https://github.com/imazen/zenrav1e/blob/master/src/film_grain/LICENSE).
+
 ### Upstream contribution
 
 We are willing to release our improvements under the original BSD-2-Clause

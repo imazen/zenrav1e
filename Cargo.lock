@@ -281,19 +281,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "av1-grain"
-version = "0.2.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cfddb07216410377231960af4fcab838eaa12e013417781b78bd95ee22077f8"
-dependencies = [
- "anyhow",
- "arrayvec",
- "log",
- "nom 8.0.0",
- "serde",
-]
-
-[[package]]
 name = "backtrace"
 version = "0.3.76"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2895,7 +2882,6 @@ dependencies = [
  "assert_cmd",
  "av-metrics",
  "av-scenechange",
- "av1-grain",
  "backtrace",
  "bitstream-io",
  "built",

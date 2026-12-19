@@ -18,7 +18,13 @@ use crate::util::Pixel;
 mod encoder;
 pub use encoder::*;
 
-pub use av1_grain::*;
+pub use crate::film_grain::{
+  DEFAULT_GRAIN_SEED, GrainTableSegment, NUM_UV_COEFFS, NUM_UV_POINTS,
+  NUM_Y_COEFFS, NUM_Y_POINTS, NoiseGenArgs, ScalingPoints, TransferFunction,
+  generate_photon_noise_params, write_grain_table,
+};
+#[cfg(feature = "binaries")]
+pub use crate::film_grain::{GrainTableParseError, parse_grain_table};
 
 use crate::levels::*;
 
